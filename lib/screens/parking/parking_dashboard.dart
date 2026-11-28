@@ -1740,7 +1740,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
               const SizedBox(width: 8),
               Button(
                 onPressed: () => _editParkingDetails(data),
-                child: const Text('Modifier site / parking'),
+                child: const Text('Modifier'),
               ),
             ],
           )
@@ -1759,7 +1759,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
               ),
               Button(
                 onPressed: () => _editParkingDetails(data),
-                child: const Text('Modifier site / parking'),
+                child: const Text('Modifier'),
               ),
             ],
           ),
