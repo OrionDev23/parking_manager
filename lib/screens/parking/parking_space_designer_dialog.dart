@@ -303,17 +303,101 @@ class _ParkingSpaceDesignerDialogState
     return true;
   }
 
+  bool _pointOnSegment(
+    ParkingPoint point,
+    ParkingPoint start,
+    ParkingPoint end,
+  ) {
+    const epsilon = 1e-8;
+    final cross = (end.x - start.x) * (point.y - start.y) -
+        (end.y - start.y) * (point.x - start.x);
+    if (cross.abs() > epsilon) return false;
+    return point.x >= math.min(start.x, end.x) - epsilon &&
+        point.x <= math.max(start.x, end.x) + epsilon &&
+        point.y >= math.min(start.y, end.y) - epsilon &&
+        point.y <= math.max(start.y, end.y) + epsilon;
+  }
+
+  bool _pointOnPolygonBoundary(
+    ParkingPoint point,
+    List<ParkingPoint> polygon,
+  ) {
+    for (var i = 0; i < polygon.length; i++) {
+      if (_pointOnSegment(
+        point,
+        polygon[i],
+        polygon[(i + 1) % polygon.length],
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _pointStrictlyInside(
+    ParkingPoint point,
+    List<ParkingPoint> polygon,
+  ) =>
+      !_pointOnPolygonBoundary(point, polygon) &&
+      _pointInside(point, polygon);
+
+  bool _properSegmentsCross(
+    ParkingPoint a,
+    ParkingPoint b,
+    ParkingPoint c,
+    ParkingPoint d,
+  ) {
+    const epsilon = 1e-8;
+    double cross(ParkingPoint p, ParkingPoint q, ParkingPoint r) =>
+        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    final abC = cross(a, b, c);
+    final abD = cross(a, b, d);
+    final cdA = cross(c, d, a);
+    final cdB = cross(c, d, b);
+    return ((abC > epsilon && abD < -epsilon) ||
+            (abC < -epsilon && abD > epsilon)) &&
+        ((cdA > epsilon && cdB < -epsilon) ||
+            (cdA < -epsilon && cdB > epsilon));
+  }
+
+  double _polygonArea(List<ParkingPoint> points) {
+    var sum = 0.0;
+    for (var i = 0; i < points.length; i++) {
+      final current = points[i];
+      final next = points[(i + 1) % points.length];
+      sum += current.x * next.y - next.x * current.y;
+    }
+    return sum.abs() / 2;
+  }
+
   bool _polygonsOverlap(List<ParkingPoint> a, List<ParkingPoint> b) {
     for (var i = 0; i < a.length; i++) {
       final a1 = a[i];
       final a2 = a[(i + 1) % a.length];
       for (var j = 0; j < b.length; j++) {
-        if (_segmentsIntersect(a1, a2, b[j], b[(j + 1) % b.length])) {
+        if (_properSegmentsCross(
+          a1,
+          a2,
+          b[j],
+          b[(j + 1) % b.length],
+        )) {
           return true;
         }
       }
     }
-    return _pointInside(a.first, b) || _pointInside(b.first, a);
+
+    if (a.any((point) => _pointStrictlyInside(point, b)) ||
+        b.any((point) => _pointStrictlyInside(point, a))) {
+      return true;
+    }
+
+    // Identical outlines have no strictly interior vertices or proper
+    // crossings; compare their area when every vertex lies on the other ring.
+    const areaEpsilon = 1e-7;
+    final sameBoundary = a.every((point) => _pointOnPolygonBoundary(point, b)) &&
+        b.every((point) => _pointOnPolygonBoundary(point, a));
+    return sameBoundary &&
+        (_polygonArea(a) - _polygonArea(b)).abs() <= areaEpsilon;
   }
 
   bool _isSpaceValid(ParkingSpace candidate, {bool checkOverlap = true}) {
