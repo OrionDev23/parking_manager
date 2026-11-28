@@ -18,12 +18,32 @@ import 'package:parc_oto/theme.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/business/fleet_dashboard_status.dart';
+import '../../../core/services/parking_services.dart';
+import '../../../domain/parking/parking_models.dart';
 import '../../../core/services/vehicle_make_service.dart';
 import '../../../screens/entreprise/entreprise.dart';
 import '../../../utilities/vehicle_detail_formatters.dart';
 import '../../../utilities/vehicle_util.dart';
 import '../../../ui/design_system/parcoto_tokens.dart';
 import 'vehicle_overview_dashboard.dart';
+
+class _VehicleParkingSnapshot {
+  final bool moduleAvailable;
+  final VehicleParkingAssignment? assignment;
+  final ParkingSpace? space;
+  final ParkingZone? zone;
+  final ParkingLot? lot;
+  final ParkingSite? site;
+
+  const _VehicleParkingSnapshot({
+    required this.moduleAvailable,
+    this.assignment,
+    this.space,
+    this.zone,
+    this.lot,
+    this.site,
+  });
+}
 
 class VehicleDetailsPage extends StatefulWidget {
   final Vehicle vehicle;
@@ -57,6 +77,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
   int _selectedSectionIndex = 0;
   int _vehicleLoadGeneration = 0;
   final ScrollController _contentScrollController = ScrollController();
+  Future<_VehicleParkingSnapshot>? _parkingFuture;
   final GlobalKey _vehicleIdentityHeaderKey = GlobalKey();
   Vehicle get v => widget.vehicle;
   bool _matchesVehicleDocument(DocumentVehicle document) {
@@ -66,6 +87,60 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
           document.vehiclemat,
           v.matricule,
         );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    ParkingServices.active.addListener(_onParkingServicesChanged);
+    _parkingFuture = _loadParkingSnapshot();
+  }
+
+  void _onParkingServicesChanged() {
+    if (!mounted) return;
+    setState(() => _parkingFuture = _loadParkingSnapshot());
+  }
+
+  Future<_VehicleParkingSnapshot> _loadParkingSnapshot() async {
+    final services = ParkingServices.active.value;
+    if (services == null) {
+      return const _VehicleParkingSnapshot(moduleAvailable: false);
+    }
+
+    final assignment = await services.local.getCurrentAssignment(v.id);
+    if (assignment == null) {
+      return const _VehicleParkingSnapshot(moduleAvailable: true);
+    }
+
+    final space = await services.local.getSpace(assignment.parkingSpaceId);
+    if (space == null) {
+      return _VehicleParkingSnapshot(
+        moduleAvailable: true,
+        assignment: assignment,
+      );
+    }
+    final zone = await services.local.getZone(space.parkingZoneId);
+    if (zone == null) {
+      return _VehicleParkingSnapshot(
+        moduleAvailable: true,
+        assignment: assignment,
+        space: space,
+      );
+    }
+    final lot = await services.local.getParkingLot(zone.parkingLotId);
+    final site = lot == null ? null : await services.local.getSite(lot.siteId);
+    return _VehicleParkingSnapshot(
+      moduleAvailable: true,
+      assignment: assignment,
+      space: space,
+      zone: zone,
+      lot: lot,
+      site: site,
+    );
+  }
+
+  void _refreshParkingSnapshot() {
+    setState(() => _parkingFuture = _loadParkingSnapshot());
   }
 
   @override
@@ -99,6 +174,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
     _documentsLoadFailed = false;
     _vehicleStates = [];
     _receptionSheets = [];
+    _parkingFuture = _loadParkingSnapshot();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -1224,6 +1300,175 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
     }
   }
 
+  String _parkingDateTime(DateTime value) {
+    final date = value.toLocal();
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    return '$day/$month/${date.year} à $hour:$minute';
+  }
+
+  String _parkingDuration(DateTime startAt) {
+    final elapsed = DateTime.now().difference(startAt.toLocal());
+    if (elapsed.isNegative) return 'Démarrage à venir';
+    if (elapsed.inDays > 0) {
+      final remainingHours = elapsed.inHours.remainder(24);
+      return '${elapsed.inDays} j ${remainingHours} h';
+    }
+    if (elapsed.inHours > 0) {
+      return '${elapsed.inHours} h ${elapsed.inMinutes.remainder(60)} min';
+    }
+    return '${elapsed.inMinutes} min';
+  }
+
+  Widget _parkingAssignmentPanel(Color accent) {
+    return _panel(
+      'Stationnement actuel',
+      FluentIcons.car,
+      accent,
+      [
+        FutureBuilder<_VehicleParkingSnapshot>(
+          future: _parkingFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: ProgressRing()),
+              );
+            }
+            if (snapshot.hasError) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Impossible de lire l’affectation de stationnement.',
+                    style: TextStyle(color: Colors.orange[light]),
+                  ),
+                  const SizedBox(height: 8),
+                  Button(
+                    onPressed: _refreshParkingSnapshot,
+                    child: const Text('Réessayer'),
+                  ),
+                ],
+              );
+            }
+
+            final data = snapshot.data;
+            if (data == null || !data.moduleAvailable) {
+              return Text(
+                'Le contexte local du module Parking n’est pas disponible.',
+                style: TextStyle(
+                  color: Colors.grey[100],
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              );
+            }
+
+            final assignment = data.assignment;
+            if (assignment == null) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _statusValue(
+                    'Aucune affectation active',
+                    'Ce véhicule n’occupe actuellement aucune place enregistrée.',
+                    accent,
+                  ),
+                  if (v.emplacement.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _statusValue(
+                      'Emplacement historique',
+                      v.emplacement,
+                      accent,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Cette valeur historique est conservée pour compatibilité ; '
+                      'elle ne représente pas une affectation Parking active.',
+                      style: TextStyle(
+                        color: Colors.grey[100],
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            }
+
+            final space = data.space;
+            final zone = data.zone;
+            final lot = data.lot;
+            final site = data.site;
+            if (space == null || zone == null || lot == null) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _statusValue(
+                    'Affectation active',
+                    'Référence de place ou de parking incomplète.',
+                    accent,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Affectation : ${assignment.id}',
+                    style: TextStyle(
+                      color: Colors.grey[100],
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _statusValue('Site', site?.name ?? 'Site non renseigné', accent),
+                const SizedBox(height: 8),
+                _statusValue('Parking', lot.name, accent),
+                const SizedBox(height: 8),
+                _statusValue('Zone', zone.name, accent),
+                const SizedBox(height: 8),
+                _statusValue('Place', space.code, accent),
+                const SizedBox(height: 8),
+                _statusValue(
+                  'Depuis',
+                  _parkingDateTime(assignment.startAt),
+                  accent,
+                ),
+                const SizedBox(height: 8),
+                _statusValue(
+                  'Durée',
+                  _parkingDuration(assignment.startAt),
+                  accent,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Source : ${assignment.source.name == 'connectScan' ? 'Parcoto Connect' : assignment.source.name == 'manual' ? 'Saisie manuelle' : assignment.source.name}',
+                  style: TextStyle(
+                    color: Colors.grey[100],
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Button(
+                    onPressed: _refreshParkingSnapshot,
+                    child: const Text('Actualiser'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _gpsParkingSection(Color accent) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1268,27 +1513,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
                 ),
                 SizedBox(
                   width: cardWidth,
-                  child: _panel(
-                    'vehicle_parking_title'.tr(),
-                    FluentIcons.car,
-                    accent,
-                    [
-                      _statusValue(
-                        'vehicle_parking_legacy_location'.tr(),
-                        val(v.emplacement),
-                        accent,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'vehicle_parking_legacy_warning'.tr(),
-                        style: TextStyle(
-                          color: Colors.grey[100],
-                          fontSize: 11,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
+                  child: _parkingAssignmentPanel(accent),
                 ),
               ],
             );
@@ -2245,6 +2470,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
       );
   @override
   void dispose() {
+    ParkingServices.active.removeListener(_onParkingServicesChanged);
     _contentScrollController.dispose();
     super.dispose();
   }
