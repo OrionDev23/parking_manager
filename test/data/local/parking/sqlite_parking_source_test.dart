@@ -264,6 +264,24 @@ void main() {
       expect((await parking.getSpaces(newZone.id)).single.id, newSpace.id);
     });
 
+    test('bulk space updates roll back every change on a uniqueness failure',
+        () async {
+      await seedConfiguration();
+
+      await expectLater(
+        parking.upsertSpaces([
+          space(id: 'space-bulk-new', code: 'A-02', x: 9),
+          space(id: 'space-bulk-duplicate', code: 'A-01', x: 13),
+        ]),
+        throwsA(anything),
+      );
+
+      final persisted = await parking.getSpaces('zone-001');
+      expect(persisted, hasLength(1));
+      expect(persisted.single.id, 'space-001');
+      expect(persisted.single.rectangle!.centerX, 5);
+    });
+
     test('rejects a rectangular place whose edge crosses a concave zone notch', () async {
       final newSite = site(id: 'site-concave');
       final newLot = lot(id: 'lot-concave', parentSiteId: newSite.id);
