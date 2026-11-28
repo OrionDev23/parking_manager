@@ -2,6 +2,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, KeyEventResult, KeyUpEvent, LogicalKeyboardKey;
 import 'package:fluent_ui/fluent_ui.dart';
 
 import '../../domain/parking/parking_canvas_document.dart';
@@ -54,6 +57,9 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   ui.Size? _canvasSize;
   String? _error;
   bool _snapToGrid = true;
+  bool _orthoMode = false;
+  bool _showGrid = true;
+  bool _spacePanHeld = false;
   bool _draggingSelection = false;
   bool _selectionWasMoved = false;
   bool _draggingCamera = false;
@@ -176,6 +182,228 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   ParkingCanvasCamera _cameraFor(ui.Size size) =>
       _camera ?? _fitCamera(size);
 
+  void _setTool(ParkingCanvasTool tool) {
+    setState(() {
+      _editor.setActiveTool(tool);
+      _draftStart = null;
+      _draftEnd = null;
+      _polygonPoints = [];
+      _error = null;
+    });
+  }
+
+  ParkingPoint _snapPoint(ParkingPoint point) {
+    if (!_snapToGrid) return point;
+    final step = widget.layout.gridStepM;
+    return ParkingPoint(
+      x: (point.x / step).round() * step,
+      y: (point.y / step).round() * step,
+    );
+  }
+
+  ParkingPoint _constrainPoint(ParkingPoint start, ParkingPoint target) {
+    var dx = target.x - start.x;
+    var dy = target.y - start.y;
+    if (_orthoMode) {
+      if (dx.abs() >= dy.abs()) {
+        dy = 0;
+      } else {
+        dx = 0;
+      }
+    }
+    return _snapPoint(ParkingPoint(x: start.x + dx, y: start.y + dy));
+  }
+
+  void _zoomAt(ui.Offset focalPoint, double factor) {
+    final size = _canvasSize;
+    if (size == null) return;
+    setState(() {
+      _camera = _cameraFor(size).zoomAt(
+        screenX: focalPoint.dx,
+        screenY: focalPoint.dy,
+        factor: factor,
+        layoutHeightM: widget.layout.heightM,
+      );
+    });
+  }
+
+  void _nudgeSelection(double dx, double dy, {required bool large}) {
+    if (_editor.selectedObjectIds.isEmpty) return;
+    final step = widget.layout.gridStepM * (large ? 10 : 1);
+    try {
+      _editor.moveSelection(
+        dx * step,
+        dy * step,
+        snapToGrid: _snapToGrid,
+        gridStepM: widget.layout.gridStepM,
+      );
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
+  void _handleCanvasKey(FocusNode node, KeyEvent event) {
+    // This helper is intentionally void; the Focus callback below delegates
+    // through _handleKeyEvent to return whether the event was consumed.
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) {
+      if (event.logicalKey == LogicalKeyboardKey.space) {
+        if (_spacePanHeld) setState(() => _spacePanHeld = false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final key = event.logicalKey;
+    final control = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+
+    if (key == LogicalKeyboardKey.space) {
+      if (!_spacePanHeld) setState(() => _spacePanHeld = true);
+      return KeyEventResult.handled;
+    }
+    if (control && key == LogicalKeyboardKey.keyZ) {
+      setState(() {
+        if (shift) {
+          _editor.redo();
+        } else {
+          _editor.undo();
+        }
+        _syncSelectedLabel();
+      });
+      return KeyEventResult.handled;
+    }
+    if (control && key == LogicalKeyboardKey.keyY) {
+      setState(() {
+        _editor.redo();
+        _syncSelectedLabel();
+      });
+      return KeyEventResult.handled;
+    }
+    if (control && key == LogicalKeyboardKey.keyD) {
+      _duplicateSelection();
+      return KeyEventResult.handled;
+    }
+
+    switch (key) {
+      case LogicalKeyboardKey.escape:
+        if (_polygonPoints.isNotEmpty) {
+          _cancelPolygon();
+        } else {
+          setState(() {
+            _editor.clearSelection();
+            _labelController.clear();
+            _editor.setActiveTool(ParkingCanvasTool.select);
+            _draftStart = null;
+            _draftEnd = null;
+          });
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyV:
+        _setTool(ParkingCanvasTool.select);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyH:
+        _setTool(ParkingCanvasTool.hand);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyR:
+        _setTool(ParkingCanvasTool.rectangle);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyP:
+        _setTool(ParkingCanvasTool.polygon);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyL:
+        _setTool(ParkingCanvasTool.line);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyG:
+        _setTool(ParkingCanvasTool.road);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyW:
+        _setTool(ParkingCanvasTool.wall);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyB:
+        _setTool(ParkingCanvasTool.gate);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyI:
+        _setTool(ParkingCanvasTool.entrance);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyX:
+        _setTool(ParkingCanvasTool.exit);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyO:
+        _setTool(ParkingCanvasTool.obstacle);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyT:
+        _setTool(ParkingCanvasTool.text);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyD:
+        _setTool(ParkingCanvasTool.dimension);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyM:
+        _setTool(ParkingCanvasTool.measure);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f9:
+        setState(() => _snapToGrid = !_snapToGrid);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f8:
+        setState(() => _orthoMode = !_orthoMode);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f7:
+        setState(() => _showGrid = !_showGrid);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.enter:
+        if (_editor.activeTool == ParkingCanvasTool.polygon &&
+            _polygonPoints.length >= 3) {
+          _finishPolygon();
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.delete:
+      case LogicalKeyboardKey.backspace:
+        _deleteSelection();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+        _nudgeSelection(-1, 0, large: shift);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        _nudgeSelection(1, 0, large: shift);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        _nudgeSelection(0, 1, large: shift);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        _nudgeSelection(0, -1, large: shift);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.equal:
+      case LogicalKeyboardKey.add:
+        _zoomAt(
+          _canvasSize == null
+              ? ui.Offset.zero
+              : ui.Offset(_canvasSize!.width / 2, _canvasSize!.height / 2),
+          1.2,
+        );
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.minus:
+        _zoomAt(
+          _canvasSize == null
+              ? ui.Offset.zero
+              : ui.Offset(_canvasSize!.width / 2, _canvasSize!.height / 2),
+          1 / 1.2,
+        );
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.digit0:
+      case LogicalKeyboardKey.numpad0:
+        setState(() => _camera = null);
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
+
   ParkingPoint _toWorld(ui.Offset screen, ParkingCanvasCamera camera) =>
       camera.screenToWorld(
         ParkingPoint(x: screen.dx, y: screen.dy),
@@ -227,7 +455,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _lastScreenPosition = screen;
       _draggingSelection = false;
       _selectionWasMoved = false;
-      _draggingCamera = tool == ParkingCanvasTool.hand;
+      _draggingCamera = tool == ParkingCanvasTool.hand || _spacePanHeld;
       _draftStart = null;
       _draftEnd = null;
       if (tool == ParkingCanvasTool.select) {
@@ -243,7 +471,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       } else if (tool != ParkingCanvasTool.hand &&
           tool != ParkingCanvasTool.polygon &&
           tool != ParkingCanvasTool.text) {
-        final point = _toWorld(screen, camera);
+        final point = _snapPoint(_toWorld(screen, camera));
         _draftStart = point;
         _draftEnd = point;
       }
@@ -285,7 +513,12 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
 
     if (_draftStart != null) {
       setState(() {
-        _draftEnd = _toWorld(screen, camera);
+        final target = _toWorld(screen, camera);
+        final tool = _editor.activeTool;
+        _draftEnd = tool == ParkingCanvasTool.rectangle ||
+                tool == ParkingCanvasTool.obstacle
+            ? _snapPoint(target)
+            : _constrainPoint(_draftStart!, target);
         _lastScreenPosition = screen;
       });
       return;
@@ -294,8 +527,15 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     if (_draggingSelection && _editor.selectedObjectIds.isNotEmpty) {
       final previousWorld = _toWorld(previousScreen, camera);
       final currentWorld = _toWorld(screen, camera);
-      final deltaX = currentWorld.x - previousWorld.x;
-      final deltaY = currentWorld.y - previousWorld.y;
+      var deltaX = currentWorld.x - previousWorld.x;
+      var deltaY = currentWorld.y - previousWorld.y;
+      if (_orthoMode) {
+        if (deltaX.abs() >= deltaY.abs()) {
+          deltaY = 0;
+        } else {
+          deltaX = 0;
+        }
+      }
       if (deltaX == 0 && deltaY == 0) return;
       try {
         _editor.moveSelection(deltaX, deltaY);
@@ -345,7 +585,10 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   void _onCanvasTap(TapUpDetails details) {
     final size = _canvasSize;
     if (size == null) return;
-    final point = _toWorld(details.localPosition, _cameraFor(size));
+    final rawPoint = _toWorld(details.localPosition, _cameraFor(size));
+    final point = _polygonPoints.isEmpty
+        ? _snapPoint(rawPoint)
+        : _constrainPoint(_polygonPoints.last, rawPoint);
     final tool = _editor.activeTool;
 
     if (tool == ParkingCanvasTool.text) {
@@ -593,12 +836,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
             ],
             onChanged: (tool) {
               if (tool == null) return;
-              setState(() {
-                _editor.setActiveTool(tool);
-                _draftStart = null;
-                _draftEnd = null;
-                _polygonPoints = [];
-              });
+              _setTool(tool);
             },
           ),
         ),
@@ -635,7 +873,15 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
         Checkbox(
           checked: _snapToGrid,
           onChanged: (value) => setState(() => _snapToGrid = value ?? false),
-          content: const Text('Accrochage'),
+          content: const Text('Accrochage F9'),
+        ),
+        Button(
+          onPressed: () => setState(() => _orthoMode = !_orthoMode),
+          child: Text('Ortho F8 ${_orthoMode ? "ON" : "OFF"}'),
+        ),
+        Button(
+          onPressed: () => setState(() => _showGrid = !_showGrid),
+          child: Text('Grille F7 ${_showGrid ? "ON" : "OFF"}'),
         ),
         Button(
           onPressed: () => setState(() => _camera = null),
@@ -761,7 +1007,10 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     final dialogWidth = math.min(1200.0, screen.width - 32).toDouble();
     final dialogHeight = math.min(820.0, screen.height - 32).toDouble();
 
-    return ContentDialog(
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: ContentDialog(
       constraints: BoxConstraints.tight(Size(dialogWidth, dialogHeight)),
       title: const Text('Concepteur vectoriel du parking'),
       content: SizedBox(
@@ -789,13 +1038,22 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
                         );
                         _canvasSize = size;
                         final camera = _cameraFor(size);
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapUp: _onCanvasTap,
-                          onScaleStart: _onScaleStart,
-                          onScaleUpdate: _onScaleUpdate,
-                          onScaleEnd: _onScaleEnd,
-                          child: CustomPaint(
+                        return Listener(
+                          onPointerSignal: (signal) {
+                            if (signal is PointerScrollEvent) {
+                              _zoomAt(
+                                signal.localPosition,
+                                signal.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1,
+                              );
+                            }
+                          },
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: _onCanvasTap,
+                            onScaleStart: _onScaleStart,
+                            onScaleUpdate: _onScaleUpdate,
+                            onScaleEnd: _onScaleEnd,
+                            child: CustomPaint(
                             size: size,
                             painter: _ParkingCanvasEditorPainter(
                               layout: widget.layout,
@@ -812,11 +1070,13 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
                               draftEnd: _draftEnd,
                               polygonPoints: _polygonPoints,
                               selectedObjectIds: _editor.selectedObjectIds,
+                              showGrid: _showGrid,
                               primaryColor: widget.primaryColor,
                               backgroundColor: widget.backgroundColor,
                               borderColor: widget.borderColor,
                               textColor: widget.textColor,
                               mutedColor: widget.mutedColor,
+                            ),
                             ),
                           ),
                         );
@@ -909,6 +1169,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
           child: const Text('Enregistrer le plan'),
         ),
       ],
+      ),
     );
   }
 }
@@ -926,6 +1187,7 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
   final ParkingPoint? draftEnd;
   final List<ParkingPoint> polygonPoints;
   final Set<String> selectedObjectIds;
+  final bool showGrid;
   final Color primaryColor;
   final Color backgroundColor;
   final Color borderColor;
@@ -945,6 +1207,7 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
     required this.draftEnd,
     required this.polygonPoints,
     required this.selectedObjectIds,
+    required this.showGrid,
     required this.primaryColor,
     required this.backgroundColor,
     required this.borderColor,
@@ -1115,25 +1378,27 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
       canvas.restore();
     }
 
-    var gridStep = math.max(
-      layout.gridStepM,
-      math.max(layout.widthM, layout.heightM) / 100,
-    ).toDouble();
-    while (gridStep * scale < 18) {
-      gridStep *= 2;
-    }
-    final gridPaint = ui.Paint()
-      ..color = borderColor.withValues(alpha: 0.28)
-      ..strokeWidth = 0.7;
-    for (var x = 0.0; x <= layout.widthM; x += gridStep) {
-      final a = _screen(ParkingPoint(x: x, y: 0));
-      final b = _screen(ParkingPoint(x: x, y: layout.heightM));
-      canvas.drawLine(a, b, gridPaint);
-    }
-    for (var y = 0.0; y <= layout.heightM; y += gridStep) {
-      final a = _screen(ParkingPoint(x: 0, y: y));
-      final b = _screen(ParkingPoint(x: layout.widthM, y: y));
-      canvas.drawLine(a, b, gridPaint);
+    if (showGrid) {
+      var gridStep = math.max(
+        layout.gridStepM,
+        math.max(layout.widthM, layout.heightM) / 100,
+      ).toDouble();
+      while (gridStep * scale < 18) {
+        gridStep *= 2;
+      }
+      final gridPaint = ui.Paint()
+        ..color = borderColor.withValues(alpha: 0.28)
+        ..strokeWidth = 0.7;
+      for (var x = 0.0; x <= layout.widthM; x += gridStep) {
+        final a = _screen(ParkingPoint(x: x, y: 0));
+        final b = _screen(ParkingPoint(x: x, y: layout.heightM));
+        canvas.drawLine(a, b, gridPaint);
+      }
+      for (var y = 0.0; y <= layout.heightM; y += gridStep) {
+        final a = _screen(ParkingPoint(x: 0, y: y));
+        final b = _screen(ParkingPoint(x: layout.widthM, y: y));
+        canvas.drawLine(a, b, gridPaint);
+      }
     }
 
     for (final zone in zones) {
