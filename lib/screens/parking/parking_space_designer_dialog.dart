@@ -7,7 +7,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 
-enum _DesignerMode { select, addRectangle, hand }
+enum _DesignerMode { select, addRectangle, addPolygon, hand }
 enum _DragKind { none, move, resize, vertex, create, pan }
 
 class ParkingSpaceDesignerDialog extends StatefulWidget {
@@ -53,6 +53,7 @@ class _ParkingSpaceDesignerDialogState
   ParkingPoint? _dragStartWorld;
   ParkingPoint? _draftStart;
   ParkingPoint? _draftEnd;
+  List<ParkingPoint> _polygonDraft = [];
   ParkingSpace? _dragOriginal;
   int? _activeVertexIndex;
   int _resizeSignX = 1;
@@ -465,11 +466,35 @@ class _ParkingSpaceDesignerDialogState
 
   void _onTapUp(TapUpDetails details) {
     final size = _canvasSize;
-    if (size == null ||
-        _mode == _DesignerMode.addRectangle ||
-        _mode == _DesignerMode.hand) {
+    if (size == null || _mode == _DesignerMode.hand) return;
+    if (_mode == _DesignerMode.addPolygon) {
+      if (_activeZone == null) {
+        setState(() => _error = 'Crée une zone avant de dessiner une place.');
+        return;
+      }
+      final world = _toWorld(details.localPosition, size);
+      final gridStep = widget.layout.gridStepM;
+      final snapped = ParkingPoint(
+        x: (world.x / gridStep).round() * gridStep,
+        y: (world.y / gridStep).round() * gridStep,
+      );
+      if (_polygonDraft.isNotEmpty) {
+        final last = _polygonDraft.last;
+        final distance = math.sqrt(
+          math.pow(snapped.x - last.x, 2) +
+              math.pow(snapped.y - last.y, 2),
+        );
+        if (distance < gridStep * 0.5) return;
+      }
+      setState(() {
+        _polygonDraft = [..._polygonDraft, snapped];
+        _error = null;
+        _notice = _polygonDraft.length.toString() +
+            ' sommet(s). Termine le polygone après au moins trois points.';
+      });
       return;
     }
+    if (_mode == _DesignerMode.addRectangle) return;
     final hit = _hitSpace(_toWorld(details.localPosition, size));
     setState(() {
       _selectedSpaceId = hit?.id;
@@ -494,6 +519,10 @@ class _ParkingSpaceDesignerDialogState
       _activeVertexIndex = null;
       if (_mode == _DesignerMode.hand) {
         _dragKind = _DragKind.pan;
+        return;
+      }
+      if (_mode == _DesignerMode.addPolygon) {
+        _dragKind = _DragKind.none;
         return;
       }
       if (_mode == _DesignerMode.addRectangle) {
@@ -722,6 +751,73 @@ class _ParkingSpaceDesignerDialogState
     );
   }
 
+  void _finishPolygon() {
+    final zone = _activeZone;
+    if (zone == null || _polygonDraft.length < 3) {
+      setState(() {
+        _error = 'Un polygone nécessite au moins trois sommets.';
+      });
+      return;
+    }
+
+    final now = DateTime.now().toUtc();
+    final sortOrder = _spaces
+            .where((space) => space.parkingZoneId == zone.id)
+            .fold<int>(
+              -1,
+              (current, space) =>
+                  current > space.sortOrder ? current : space.sortOrder,
+            ) +
+        1;
+    late final ParkingSpace candidate;
+    try {
+      candidate = ParkingSpace(
+        id: 'space_' + now.microsecondsSinceEpoch.toString(),
+        companyId: widget.layout.companyId,
+        parkingZoneId: zone.id,
+        code: _nextSpaceCode(zone),
+        type: ParkingSpaceType.standard,
+        status: ParkingSpaceStatus.active,
+        shape: ParkingSpaceShape.polygon,
+        polygon: ParkingPolygon(points: List<ParkingPoint>.of(_polygonDraft)),
+        sortOrder: sortOrder,
+        createdAt: now,
+        updatedAt: now,
+      );
+      candidate.validate();
+    } catch (error) {
+      setState(() => _error = error.toString());
+      return;
+    }
+
+    setState(() {
+      _spaces = [..._spaces, candidate];
+      _selectedSpaceId = candidate.id;
+    });
+    if (!_isSpaceValid(candidate)) {
+      setState(() {
+        _spaces = _spaces.where((space) => space.id != candidate.id).toList();
+        _selectedSpaceId = null;
+      });
+      return;
+    }
+    setState(() {
+      _polygonDraft = [];
+      _mode = _DesignerMode.select;
+      _notice = 'Place polygonale ' + candidate.code + ' créée.';
+      _error = null;
+    });
+  }
+
+  void _cancelPolygon() {
+    setState(() {
+      _polygonDraft = [];
+      _mode = _DesignerMode.select;
+      _error = null;
+      _notice = 'Dessin du polygone annulé.';
+    });
+  }
+
   void _resetDrag() {
     _dragKind = _DragKind.none;
     _dragStartWorld = null;
@@ -903,25 +999,43 @@ class _ParkingSpaceDesignerDialogState
           onPressed: widget.zones.isEmpty
               ? null
               : () => setState(() {
+                    _polygonDraft = [];
                     _mode = _mode == _DesignerMode.addRectangle
                         ? _DesignerMode.select
                         : _DesignerMode.addRectangle;
-                    _notice = 'Glisse sur le plan pour tracer une nouvelle place.';
+                    _notice = 'Glisse sur le plan pour tracer une place rectangulaire.';
                     _error = null;
                   }),
-          child: Row(
+          child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(FluentIcons.add, size: 14),
-              const SizedBox(width: 6),
-              Text(
-                _mode == _DesignerMode.addRectangle
-                    ? 'Terminer l’ajout'
-                    : 'Ajouter une place',
-              ),
+              Icon(FluentIcons.add, size: 14),
+              SizedBox(width: 6),
+              Text('Ajouter rectangle'),
             ],
           ),
         ),
+        Button(
+          onPressed: widget.zones.isEmpty || _mode == _DesignerMode.addPolygon
+              ? null
+              : () => setState(() {
+                    _mode = _DesignerMode.addPolygon;
+                    _polygonDraft = [];
+                    _notice = 'Clique successivement pour placer les sommets du polygone.';
+                    _error = null;
+                  }),
+          child: const Text('Ajouter polygone'),
+        ),
+        if (_mode == _DesignerMode.addPolygon) ...[
+          Button(
+            onPressed: _polygonDraft.length >= 3 ? _finishPolygon : null,
+            child: const Text('Terminer le polygone'),
+          ),
+          Button(
+            onPressed: _cancelPolygon,
+            child: const Text('Annuler'),
+          ),
+        ],
         if (widget.zones.isNotEmpty)
           SizedBox(
             width: compact ? 170 : 210,
@@ -1067,6 +1181,7 @@ class _ParkingSpaceDesignerDialogState
                               selectedSpaceId: _selectedSpaceId,
                               draftStart: _draftStart,
                               draftEnd: _draftEnd,
+                              polygonDraft: _polygonDraft,
                               zoom: _zoom,
                               panOffset: _panOffset,
                               backgroundImage: _backgroundImage,
@@ -1148,6 +1263,7 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
   final String? selectedSpaceId;
   final ParkingPoint? draftStart;
   final ParkingPoint? draftEnd;
+  final List<ParkingPoint> polygonDraft;
   final double zoom;
   final ui.Offset panOffset;
   final ui.Image? backgroundImage;
@@ -1166,6 +1282,7 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
     required this.selectedSpaceId,
     required this.draftStart,
     required this.draftEnd,
+    required this.polygonDraft,
     required this.zoom,
     required this.panOffset,
     required this.backgroundImage,
@@ -1442,6 +1559,37 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
       }
     }
 
+    if (polygonDraft.isNotEmpty) {
+      final points = [
+        ...polygonDraft,
+        if (polygonDraft.length >= 3) polygonDraft.first,
+      ];
+      final path = _path(points, size, scale);
+      if (polygonDraft.length >= 3) {
+        canvas.drawPath(
+          path,
+          ui.Paint()
+            ..color = primaryColor.withValues(alpha: .16)
+            ..style = ui.PaintingStyle.fill,
+        );
+      }
+      canvas.drawPath(
+        path,
+        ui.Paint()
+          ..color = primaryColor
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+      for (final point in polygonDraft) {
+        final position = _screen(point, size, scale);
+        canvas.drawCircle(
+          position,
+          4,
+          ui.Paint()..color = primaryColor,
+        );
+      }
+    }
+
     final first = draftStart;
     final second = draftEnd;
     if (first != null && second != null) {
@@ -1488,6 +1636,7 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
       oldDelegate.selectedSpaceId != selectedSpaceId ||
       oldDelegate.draftStart != draftStart ||
       oldDelegate.draftEnd != draftEnd ||
+      oldDelegate.polygonDraft != polygonDraft ||
       oldDelegate.zoom != zoom ||
       oldDelegate.panOffset != panOffset ||
       oldDelegate.backgroundImage != backgroundImage ||
