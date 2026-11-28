@@ -1062,6 +1062,8 @@ class _ParkingSpaceDesignerDialogState
                               selectedSpaceId: _selectedSpaceId,
                               draftStart: _draftStart,
                               draftEnd: _draftEnd,
+                              zoom: _zoom,
+                              panOffset: _panOffset,
                               backgroundImage: _backgroundImage,
                               backgroundPixelWidth: widget.backgroundPixelWidth,
                               backgroundPixelHeight: widget.backgroundPixelHeight,
@@ -1141,6 +1143,8 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
   final String? selectedSpaceId;
   final ParkingPoint? draftStart;
   final ParkingPoint? draftEnd;
+  final double zoom;
+  final ui.Offset panOffset;
   final ui.Image? backgroundImage;
   final int? backgroundPixelWidth;
   final int? backgroundPixelHeight;
@@ -1157,6 +1161,8 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
     required this.selectedSpaceId,
     required this.draftStart,
     required this.draftEnd,
+    required this.zoom,
+    required this.panOffset,
     required this.backgroundImage,
     required this.backgroundPixelWidth,
     required this.backgroundPixelHeight,
@@ -1194,8 +1200,10 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
   }
 
   ui.Offset _screen(ParkingPoint point, ui.Size size, double scale) {
-    final originX = (size.width - layout.widthM * scale) / 2;
-    final originY = (size.height - layout.heightM * scale) / 2;
+    final originX =
+        (size.width - layout.widthM * scale) / 2 + panOffset.dx;
+    final originY =
+        (size.height - layout.heightM * scale) / 2 + panOffset.dy;
     return ui.Offset(
       originX + point.x * scale,
       originY + (layout.heightM - point.y) * scale,
@@ -1247,16 +1255,16 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
     canvas.drawColor(backgroundColor, ui.BlendMode.src);
-    final scale = math.min(
+    final scale = (math.min(
       (size.width - 48) / layout.widthM,
       (size.height - 48) / layout.heightM,
-    ).toDouble();
+    ) * zoom).toDouble();
     if (!scale.isFinite || scale <= 0) return;
 
     final planWidth = layout.widthM * scale;
     final planHeight = layout.heightM * scale;
-    final originX = (size.width - planWidth) / 2;
-    final originY = (size.height - planHeight) / 2;
+    final originX = (size.width - planWidth) / 2 + panOffset.dx;
+    final originY = (size.height - planHeight) / 2 + panOffset.dy;
     final planRect = ui.Rect.fromLTWH(originX, originY, planWidth, planHeight);
     canvas.drawRect(
       planRect,
@@ -1475,6 +1483,8 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
       oldDelegate.selectedSpaceId != selectedSpaceId ||
       oldDelegate.draftStart != draftStart ||
       oldDelegate.draftEnd != draftEnd ||
+      oldDelegate.zoom != zoom ||
+      oldDelegate.panOffset != panOffset ||
       oldDelegate.backgroundImage != backgroundImage ||
       oldDelegate.primaryColor != primaryColor ||
       oldDelegate.backgroundColor != backgroundColor;
