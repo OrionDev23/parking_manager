@@ -436,7 +436,7 @@ class _ParkingSpaceDesignerDialogState
         for (final other in _spaces) {
           if (other.id == candidate.id) continue;
           if (_polygonsOverlap(footprint, _spacePoints(other))) {
-            _error = 'Cette place chevauche ' + other.code + '.';
+            _error = 'Cette place chevauche ${other.code}.';
             return false;
           }
         }
@@ -512,8 +512,7 @@ class _ParkingSpaceDesignerDialogState
       setState(() {
         _polygonDraft = [..._polygonDraft, snapped];
         _error = null;
-        _notice = _polygonDraft.length.toString() +
-            ' sommet(s). Termine le polygone après au moins trois points.';
+        _notice = '${_polygonDraft.length} sommet(s). Termine le polygone après au moins trois points.';
       });
       return;
     }
@@ -523,7 +522,7 @@ class _ParkingSpaceDesignerDialogState
       _selectedSpaceId = hit?.id;
       _notice = hit == null
           ? 'Aucune place à cet endroit.'
-          : 'Place ' + hit.code + ' sélectionnée.';
+          : 'Place ${hit.code} sélectionnée.';
       _error = null;
     });
   }
@@ -721,7 +720,7 @@ class _ParkingSpaceDesignerDialogState
   }
 
   String _nextSpaceCode(ParkingZone zone) {
-    final prefixValue = zone.code + '-';
+    final prefixValue = '${zone.code}-';
     final prefix = prefixValue.length > 35
         ? prefixValue.substring(0, 35)
         : prefixValue;
@@ -755,7 +754,7 @@ class _ParkingSpaceDesignerDialogState
             ) +
         1;
     return ParkingSpace(
-      id: 'space_' + now.microsecondsSinceEpoch.toString(),
+      id: 'space_${now.microsecondsSinceEpoch}',
       companyId: widget.layout.companyId,
       parkingZoneId: zone.id,
       code: _nextSpaceCode(zone),
@@ -795,7 +794,7 @@ class _ParkingSpaceDesignerDialogState
     late final ParkingSpace candidate;
     try {
       candidate = ParkingSpace(
-        id: 'space_' + now.microsecondsSinceEpoch.toString(),
+        id: 'space_${now.microsecondsSinceEpoch}',
         companyId: widget.layout.companyId,
         parkingZoneId: zone.id,
         code: _nextSpaceCode(zone),
@@ -827,7 +826,7 @@ class _ParkingSpaceDesignerDialogState
     setState(() {
       _polygonDraft = [];
       _mode = _DesignerMode.select;
-      _notice = 'Place polygonale ' + candidate.code + ' créée.';
+      _notice = 'Place polygonale ${candidate.code} créée.';
       _error = null;
     });
   }
@@ -898,8 +897,7 @@ class _ParkingSpaceDesignerDialogState
           return;
         }
         setState(() {
-          _notice = 'Place ' + candidate.code +
-              ' créée. Tu peux la déplacer ou la redimensionner.';
+          _notice = 'Place ${candidate.code} créée. Tu peux la déplacer ou la redimensionner.';
           _mode = _DesignerMode.select;
           _resetDrag();
         });
@@ -919,7 +917,7 @@ class _ParkingSpaceDesignerDialogState
         return;
       }
       setState(() {
-        _notice = 'Place ' + edited.code + ' modifiée.';
+        _notice = 'Place ${edited.code} modifiée.';
         _resetDrag();
       });
       return;
@@ -951,10 +949,10 @@ class _ParkingSpaceDesignerDialogState
   void _save() {
     final codes = <String>{};
     for (final space in _spaces) {
-      final codeKey = space.parkingZoneId + ':' + space.code.toLowerCase();
+      final codeKey = '${space.parkingZoneId}:${space.code.toLowerCase()}';
       if (!codes.add(codeKey)) {
         setState(() => _error =
-            'Le code ' + space.code + ' est utilisé deux fois dans cette zone.');
+            'Le code ${space.code} est utilisé deux fois dans cette zone.');
         return;
       }
     }
@@ -998,7 +996,7 @@ class _ParkingSpaceDesignerDialogState
           child: const Text('−'),
         ),
         Text(
-          (_zoom * 100).round().toString() + ' %',
+          '${(_zoom * 100).round()} %',
           style: TextStyle(color: widget.mutedColor, fontSize: 11),
         ),
         Button(
@@ -1070,7 +1068,7 @@ class _ParkingSpaceDesignerDialogState
                 for (final zone in widget.zones)
                   ComboBoxItem(
                     value: zone.id,
-                    child: Text(zone.name + ' (' + zone.code + ')'),
+                    child: Text('${zone.name} (${zone.code})'),
                   ),
               ],
               onChanged: (value) => setState(() {
@@ -1080,7 +1078,7 @@ class _ParkingSpaceDesignerDialogState
             ),
           ),
         Text(
-          _spaces.length.toString() + ' places',
+          '${_spaces.length} places',
           style: TextStyle(
             color: widget.mutedColor,
             fontWeight: FontWeight.w600,
@@ -1116,7 +1114,7 @@ class _ParkingSpaceDesignerDialogState
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          'PLACE ' + selected.code,
+          'PLACE ${selected.code}',
           style: TextStyle(
             color: widget.textColor,
             fontWeight: FontWeight.w800,
@@ -1125,23 +1123,18 @@ class _ParkingSpaceDesignerDialogState
         ),
         const SizedBox(height: 5),
         Text(
-          selected.type.name + ' • ' + selected.status.name,
+          '${selected.type.name} • ${selected.status.name}',
           style: TextStyle(color: widget.mutedColor, fontSize: 11),
         ),
         const SizedBox(height: 4),
         Text(
-          'Emprise : ' +
-              (maxX - minX).toStringAsFixed(2) +
-              ' × ' +
-              (maxY - minY).toStringAsFixed(2) +
-              ' m',
+          'Emprise : ${(maxX - minX).toStringAsFixed(2)} × ${(maxY - minY).toStringAsFixed(2)} m',
           style: TextStyle(color: widget.textColor, fontSize: 12),
         ),
         const SizedBox(height: 5),
         Text(
           selected.shape == ParkingSpaceShape.polygon
-              ? points.length.toString() +
-                  ' sommets — glisse un sommet pour le déplacer.'
+              ? '${points.length} sommets — glisse un sommet pour le déplacer.'
               : 'Glisse la place pour la déplacer. Glisse un angle pour changer sa largeur et sa longueur.',
           style: TextStyle(color: widget.mutedColor, fontSize: 11),
         ),

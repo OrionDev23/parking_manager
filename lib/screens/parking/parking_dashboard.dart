@@ -486,9 +486,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         builder: (context, close) => InfoBar(
           title: const Text('Plan des places enregistré'),
           content: Text(
-            changedSpaces.length.toString() +
-                ' place(s) ajoutée(s) ou modifiée(s). '
-                'Toutes les modifications ont été enregistrées ensemble.',
+            '${changedSpaces.length} place(s) ajoutée(s) ou modifiée(s). Toutes les modifications ont été enregistrées ensemble.',
           ),
           severity: InfoBarSeverity.success,
         ),
