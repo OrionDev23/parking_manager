@@ -351,10 +351,7 @@ class _ParkingSpaceDesignerDialogState
       }
       if (checkOverlap) {
         for (final other in _spaces) {
-          if (other.id == candidate.id ||
-              other.parkingZoneId != candidate.parkingZoneId) {
-            continue;
-          }
+          if (other.id == candidate.id) continue;
           if (_polygonsOverlap(footprint, _spacePoints(other))) {
             _error = 'Cette place chevauche ' + other.code + '.';
             return false;
@@ -376,10 +373,13 @@ class _ParkingSpaceDesignerDialogState
     return null;
   }
 
+  double _handleTolerance(ui.Size size) =>
+      math.min(17.0, math.max(6.0, _scaleFor(size) * 0.45)).toDouble();
+
   int? _hitVertexHandle(ParkingSpace space, ui.Offset screen, ui.Size size) {
     final points = _spacePoints(space);
     var closestIndex = -1;
-    var closestDistance = 17.0;
+    var closestDistance = _handleTolerance(size);
     for (var i = 0; i < points.length; i++) {
       final distance = (_toScreen(points[i], size) - screen).distance;
       if (distance <= closestDistance) {
@@ -393,7 +393,7 @@ class _ParkingSpaceDesignerDialogState
   int? _hitRectangleHandle(ParkingSpace space, ui.Offset screen, ui.Size size) {
     final points = _spacePoints(space);
     var closestIndex = -1;
-    var closestDistance = 17.0;
+    var closestDistance = _handleTolerance(size);
     for (var i = 0; i < points.length; i++) {
       final distance = (_toScreen(points[i], size) - screen).distance;
       if (distance <= closestDistance) {
@@ -675,7 +675,25 @@ class _ParkingSpaceDesignerDialogState
           });
           return;
         }
-        final candidate = _createRectangle(zone, first, second);
+        final gridStep = widget.layout.gridStepM;
+        final snappedFirst = ParkingPoint(
+          x: (first.x / gridStep).round() * gridStep,
+          y: (first.y / gridStep).round() * gridStep,
+        );
+        final snappedSecond = ParkingPoint(
+          x: (second.x / gridStep).round() * gridStep,
+          y: (second.y / gridStep).round() * gridStep,
+        );
+        final snappedWidth = (snappedFirst.x - snappedSecond.x).abs();
+        final snappedLength = (snappedFirst.y - snappedSecond.y).abs();
+        if (snappedWidth < 0.5 || snappedLength < 0.8) {
+          setState(() {
+            _error = 'La place est trop petite après alignement sur la grille.';
+            _resetDrag();
+          });
+          return;
+        }
+        final candidate = _createRectangle(zone, snappedFirst, snappedSecond);
         setState(() {
           _spaces = [..._spaces, candidate];
           _selectedSpaceId = candidate.id;
