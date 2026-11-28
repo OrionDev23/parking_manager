@@ -657,8 +657,6 @@ class _ParkingSpaceDesignerDialogState
           break;
         case _DragKind.none:
           break;
-        case _DragKind.pan:
-          break;
       }
     });
   }
