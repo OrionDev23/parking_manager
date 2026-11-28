@@ -244,11 +244,6 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     }
   }
 
-  void _handleCanvasKey(FocusNode node, KeyEvent event) {
-    // This helper is intentionally void; the Focus callback below delegates
-    // through _handleKeyEvent to return whether the event was consumed.
-  }
-
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) {
       if (event.logicalKey == LogicalKeyboardKey.space) {
