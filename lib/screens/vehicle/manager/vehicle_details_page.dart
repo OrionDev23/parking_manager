@@ -50,11 +50,13 @@ class VehicleDetailsPage extends StatefulWidget {
   final Vehicle vehicle;
   final VoidCallback? onEdit;
   final VoidCallback? onBack;
+  final void Function(String parkingLotId, String parkingSpaceId)? onOpenParking;
   const VehicleDetailsPage({
     super.key,
     required this.vehicle,
     this.onEdit,
     this.onBack,
+    this.onOpenParking,
   });
   @override
   State<VehicleDetailsPage> createState() => _VehicleDetailsPageState();
@@ -1469,12 +1471,21 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Button(
-                    onPressed: _refreshParkingSnapshot,
-                    child: const Text('Actualiser'),
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Button(
+                      onPressed: _refreshParkingSnapshot,
+                      child: const Text('Actualiser'),
+                    ),
+                    if (widget.onOpenParking != null)
+                      FilledButton(
+                        onPressed: () =>
+                            widget.onOpenParking!(lot.id, space.id),
+                        child: const Text('Voir sur le plan'),
+                      ),
+                  ],
                 ),
               ],
             );

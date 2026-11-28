@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, ValueNotifier;
 import 'package:provider/provider.dart';
 
 import '../../core/services/parking_services.dart';
@@ -18,7 +18,24 @@ import 'parking_canvas_editor_dialog.dart';
 import '../../theme.dart';
 
 class ParkingDashboard extends StatefulWidget {
+  static final ValueNotifier<
+      ({String parkingLotId, String parkingSpaceId})?> _focusRequest =
+      ValueNotifier(null);
+
   const ParkingDashboard({super.key});
+
+  static void requestSpaceFocus({
+    required String parkingLotId,
+    required String parkingSpaceId,
+  }) {
+    if (parkingLotId.trim().isEmpty || parkingSpaceId.trim().isEmpty) {
+      throw ArgumentError('Parking focus requires a lot ID and a space ID.');
+    }
+    _focusRequest.value = (
+      parkingLotId: parkingLotId,
+      parkingSpaceId: parkingSpaceId,
+    );
+  }
 
   @override
   State<ParkingDashboard> createState() => _ParkingDashboardState();
@@ -64,17 +81,43 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
   void initState() {
     super.initState();
     ParkingServices.active.addListener(_onServicesChanged);
+    ParkingDashboard._focusRequest.addListener(_onFocusRequestChanged);
     _setServices(ParkingServices.active.value);
+    _onFocusRequestChanged();
   }
 
   @override
   void dispose() {
     ParkingServices.active.removeListener(_onServicesChanged);
+    ParkingDashboard._focusRequest.removeListener(_onFocusRequestChanged);
     super.dispose();
   }
 
   void _onServicesChanged() {
     _setServices(ParkingServices.active.value);
+    _onFocusRequestChanged();
+  }
+
+  void _onFocusRequestChanged() {
+    final request = ParkingDashboard._focusRequest.value;
+    final services = _services;
+    if (request == null || services == null) return;
+
+    void applyFocus() {
+      _selectedLotId = request.parkingLotId;
+      _selectedSpaceId = request.parkingSpaceId;
+      _snapshotFuture = _loadSnapshot(
+        services,
+        parkingLotId: request.parkingLotId,
+      );
+    }
+
+    if (mounted) {
+      setState(applyFocus);
+    } else {
+      applyFocus();
+    }
+    ParkingDashboard._focusRequest.value = null;
   }
 
   void _setServices(ParkingServices? services) {

@@ -4,6 +4,8 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:parc_oto/providers/client_database.dart';
 import 'package:parc_oto/providers/vehicle_provider.dart';
 import 'package:parc_oto/screens/sidemenu/page_refresh_registry.dart';
+import 'package:parc_oto/screens/sidemenu/pane_items.dart';
+import 'package:parc_oto/screens/parking/parking_dashboard.dart';
 import 'package:provider/provider.dart';
 
 import '../../../admin_parameters.dart';
@@ -136,6 +138,7 @@ class VehicleManagementState extends State<VehicleManagement>
         vehicle: _selectedVehicle!,
         onEdit: () => _openEditor(_selectedVehicle),
         onBack: _backToFleet,
+        onOpenParking: _openParkingSpace,
       );
     }
 
@@ -1511,6 +1514,14 @@ class VehicleManagementState extends State<VehicleManagement>
       _workspaceView = _VehicleWorkspaceView.details;
     });
     context.read<VehicleProvider>().refreshVehicles();
+  }
+
+  void _openParkingSpace(String parkingLotId, String parkingSpaceId) {
+    ParkingDashboard.requestSpaceFocus(
+      parkingLotId: parkingLotId,
+      parkingSpaceId: parkingSpaceId,
+    );
+    PaneItemsAndFooters.selectPane('parking');
   }
 
   void _backToFleet() {
