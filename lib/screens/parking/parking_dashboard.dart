@@ -808,6 +808,255 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
   }
 
 
+  Future<void> _editParkingDetails(_ParkingSnapshot data) async {
+    final services = _services;
+    final lot = data.selectedLot;
+    if (services == null || lot == null) return;
+
+    ParkingSite? matchedSite;
+    for (final candidate in data.sites) {
+      if (candidate.id == lot.siteId) {
+        matchedSite = candidate;
+        break;
+      }
+    }
+    final currentSite = matchedSite;
+    if (currentSite == null) {
+      displayInfoBar(
+        context,
+        builder: (context, close) => const InfoBar(
+          title: Text('Site introuvable'),
+          content: Text('Le site associé à ce parking n’existe plus.'),
+          severity: InfoBarSeverity.error,
+        ),
+      );
+      return;
+    }
+
+    final input = await showDialog<_ParkingDetailsInput>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _EditParkingDetailsDialog(
+        site: currentSite,
+        parkingLot: lot,
+      ),
+    );
+    if (input == null || !mounted) return;
+
+    try {
+      final sites = await services.local.getSites();
+      if (sites.any((item) =>
+          item.id != currentSite.id &&
+          item.code.toLowerCase() == input.siteCode.toLowerCase())) {
+        throw StateError('Ce code de site est déjà utilisé.');
+      }
+      final parkingLots = await services.local.getParkingLots(
+        siteId: lot.siteId,
+      );
+      if (parkingLots.any((item) =>
+          item.id != lot.id &&
+          item.code.toLowerCase() == input.parkingCode.toLowerCase())) {
+        throw StateError('Ce code de parking est déjà utilisé sur ce site.');
+      }
+
+      final now = DateTime.now().toUtc();
+      final updatedSite = ParkingSite(
+        id: currentSite.id,
+        companyId: currentSite.companyId,
+        code: input.siteCode,
+        name: input.siteName,
+        address: input.siteAddress.isEmpty ? null : input.siteAddress,
+        wilaya: currentSite.wilaya,
+        commune: currentSite.commune,
+        latitude: currentSite.latitude,
+        longitude: currentSite.longitude,
+        status: currentSite.status,
+        createdAt: currentSite.createdAt,
+        updatedAt: now.isBefore(currentSite.createdAt)
+            ? currentSite.createdAt
+            : now,
+      );
+      final updatedLot = ParkingLot(
+        id: lot.id,
+        companyId: lot.companyId,
+        siteId: lot.siteId,
+        code: input.parkingCode,
+        name: input.parkingName,
+        address: input.parkingAddress.isEmpty
+            ? null
+            : input.parkingAddress,
+        status: lot.status,
+        createdAt: lot.createdAt,
+        updatedAt: now.isBefore(lot.createdAt) ? lot.createdAt : now,
+      );
+
+      await services.local.upsertSite(updatedSite);
+      try {
+        await services.local.upsertParkingLot(updatedLot);
+      } catch (_) {
+        await services.local.upsertSite(currentSite);
+        rethrow;
+      }
+      if (!mounted) return;
+      _refresh(parkingLotId: lot.id);
+      displayInfoBar(
+        context,
+        builder: (context, close) => const InfoBar(
+          title: Text('Site et parking mis à jour'),
+          content: Text('Les informations ont été enregistrées localement.'),
+          severity: InfoBarSeverity.success,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      displayInfoBar(
+        context,
+        builder: (context, close) => InfoBar(
+          title: const Text('Modification impossible'),
+          content: Text(error.toString()),
+          severity: InfoBarSeverity.error,
+        ),
+        duration: const Duration(seconds: 7),
+      );
+    }
+  }
+
+  bool _pointInsidePolygon(ParkingPoint point, ParkingPolygon polygon) {
+    const epsilon = 1e-8;
+    var inside = false;
+    final points = polygon.points;
+    for (var i = 0, j = points.length - 1; i < points.length; j = i++) {
+      final a = points[j];
+      final b = points[i];
+      final cross = (b.x - a.x) * (point.y - a.y) -
+          (b.y - a.y) * (point.x - a.x);
+      if (cross.abs() <= epsilon &&
+          point.x >= math.min(a.x, b.x) - epsilon &&
+          point.x <= math.max(a.x, b.x) + epsilon &&
+          point.y >= math.min(a.y, b.y) - epsilon &&
+          point.y <= math.max(a.y, b.y) + epsilon) {
+        return true;
+      }
+      if ((a.y > point.y) != (b.y > point.y)) {
+        final intersectionX =
+            (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
+        if (point.x < intersectionX) inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  List<ParkingPoint> _spaceFootprint(ParkingSpace space) {
+    if (space.polygon != null) return space.polygon!.points;
+    final geometry = space.rectangle!;
+    final angle = geometry.rotationDegrees * math.pi / 180;
+    final cosine = math.cos(angle);
+    final sine = math.sin(angle);
+    return [
+      for (final corner in const [
+        ParkingPoint(x: -1, y: -1),
+        ParkingPoint(x: 1, y: -1),
+        ParkingPoint(x: 1, y: 1),
+        ParkingPoint(x: -1, y: 1),
+      ])
+        ParkingPoint(
+          x: geometry.centerX +
+              corner.x * geometry.width / 2 * cosine -
+              corner.y * geometry.length / 2 * sine,
+          y: geometry.centerY +
+              corner.x * geometry.width / 2 * sine +
+              corner.y * geometry.length / 2 * cosine,
+        ),
+    ];
+  }
+
+  Future<void> _editParkingSpace(
+    ParkingSpace space,
+    _ParkingSnapshot data,
+  ) async {
+    final services = _services;
+    if (services == null || data.layouts.isEmpty) return;
+
+    final input = await showDialog<_ParkingSpaceEditInput>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _EditParkingSpaceDialog(space: space),
+    );
+    if (input == null || !mounted) return;
+
+    try {
+      if (data.spaces.any((item) =>
+          item.id != space.id &&
+          item.parkingZoneId == space.parkingZoneId &&
+          item.code.toLowerCase() == input.code.toLowerCase())) {
+        throw StateError('Ce numéro de place est déjà utilisé dans cette zone.');
+      }
+
+      final now = DateTime.now().toUtc();
+      final candidate = ParkingSpace(
+        id: space.id,
+        companyId: space.companyId,
+        parkingZoneId: space.parkingZoneId,
+        code: input.code,
+        type: input.type,
+        status: input.status,
+        shape: space.shape,
+        rectangle: input.geometry ?? space.rectangle,
+        polygon: space.polygon,
+        rowCode: input.rowCode.isEmpty ? null : input.rowCode,
+        sortOrder: space.sortOrder,
+        maxLengthMm: space.maxLengthMm,
+        maxWidthMm: space.maxWidthMm,
+        maxHeightMm: space.maxHeightMm,
+        maxWeightKg: space.maxWeightKg,
+        createdAt: space.createdAt,
+        updatedAt: now.isBefore(space.createdAt) ? space.createdAt : now,
+      );
+      candidate.validate();
+
+      final layout = data.layouts.first;
+      final zone = data.zones.firstWhere(
+        (item) => item.id == space.parkingZoneId,
+      );
+      final footprint = _spaceFootprint(candidate);
+      if (footprint.any((point) =>
+          point.x < -0.000001 ||
+          point.y < -0.000001 ||
+          point.x > layout.widthM + 0.000001 ||
+          point.y > layout.heightM + 0.000001)) {
+        throw StateError('La géométrie de la place dépasse les limites du plan.');
+      }
+      if (zone.boundary != null &&
+          footprint.any((point) => !_pointInsidePolygon(point, zone.boundary!))) {
+        throw StateError('La place doit rester entièrement dans sa zone.');
+      }
+
+      await services.local.upsertSpace(candidate);
+      if (!mounted) return;
+      _selectedSpaceId = candidate.id;
+      _refresh(parkingLotId: data.selectedLot?.id);
+      displayInfoBar(
+        context,
+        builder: (context, close) => const InfoBar(
+          title: Text('Place modifiée'),
+          content: Text('Les propriétés et la géométrie ont été enregistrées localement.'),
+          severity: InfoBarSeverity.success,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      displayInfoBar(
+        context,
+        builder: (context, close) => InfoBar(
+          title: const Text('Modification de la place impossible'),
+          content: Text(error.toString()),
+          severity: InfoBarSeverity.error,
+        ),
+        duration: const Duration(seconds: 7),
+      );
+    }
+  }
+
   Future<void> _registerManualEntry(
     _ParkingSnapshot data,
     AppTheme theme,
@@ -1304,16 +1553,31 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
                   }
                 },
               ),
+              const SizedBox(width: 8),
+              Button(
+                onPressed: () => _editParkingDetails(data),
+                child: const Text('Modifier le site'),
+              ),
             ],
           )
         else
-          Text(
-            selectedLot.name,
-            style: TextStyle(
-              color: theme.textColor,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  selectedLot.name,
+                  style: TextStyle(
+                    color: theme.textColor,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Button(
+                onPressed: () => _editParkingDetails(data),
+                child: const Text('Modifier le site'),
+              ),
+            ],
           ),
         const SizedBox(height: 4),
         Text(
@@ -1347,7 +1611,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
               detail: 'Occupation physique',
               theme: theme,
               icon: FluentIcons.car,
-              accent: theme.color,
+              accent: const Color(0xFFE14B5A),
             ),
             _MetricCard(
               label: 'Libres',
@@ -1414,7 +1678,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
             children: [
               Expanded(
                 child: Text(
-                  'Plan vectoriel — échelle métrique',
+                  'Plan du parking — échelle métrique',
                   style: TextStyle(
                     color: theme.textColor,
                     fontSize: 15,
@@ -1429,7 +1693,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
                   children: [
                     Icon(FluentIcons.edit, size: 13),
                     SizedBox(width: 7),
-                    Text('Ouvrir le concepteur'),
+                    Text('Dessiner / annoter'),
                   ],
                 ),
               ),
@@ -3193,6 +3457,433 @@ class _CreateParkingDialogState extends State<_CreateParkingDialog> {
     );
   }
 }
+
+class _ParkingDetailsInput {
+  final String siteName;
+  final String siteCode;
+  final String siteAddress;
+  final String parkingName;
+  final String parkingCode;
+  final String parkingAddress;
+
+  const _ParkingDetailsInput({
+    required this.siteName,
+    required this.siteCode,
+    required this.siteAddress,
+    required this.parkingName,
+    required this.parkingCode,
+    required this.parkingAddress,
+  });
+}
+
+class _EditParkingDetailsDialog extends StatefulWidget {
+  final ParkingSite site;
+  final ParkingLot parkingLot;
+
+  const _EditParkingDetailsDialog({
+    required this.site,
+    required this.parkingLot,
+  });
+
+  @override
+  State<_EditParkingDetailsDialog> createState() =>
+      _EditParkingDetailsDialogState();
+}
+
+class _EditParkingDetailsDialogState extends State<_EditParkingDetailsDialog> {
+  late final TextEditingController _siteName;
+  late final TextEditingController _siteCode;
+  late final TextEditingController _siteAddress;
+  late final TextEditingController _parkingName;
+  late final TextEditingController _parkingCode;
+  late final TextEditingController _parkingAddress;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _siteName = TextEditingController(text: widget.site.name);
+    _siteCode = TextEditingController(text: widget.site.code);
+    _siteAddress = TextEditingController(text: widget.site.address ?? '');
+    _parkingName = TextEditingController(text: widget.parkingLot.name);
+    _parkingCode = TextEditingController(text: widget.parkingLot.code);
+    _parkingAddress =
+        TextEditingController(text: widget.parkingLot.address ?? '');
+  }
+
+  @override
+  void dispose() {
+    _siteName.dispose();
+    _siteCode.dispose();
+    _siteAddress.dispose();
+    _parkingName.dispose();
+    _parkingCode.dispose();
+    _parkingAddress.dispose();
+    super.dispose();
+  }
+
+  Widget _field(String label, TextEditingController controller) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label),
+          const SizedBox(height: 4),
+          TextBox(controller: controller),
+        ],
+      );
+
+  void _submit() {
+    final siteName = _siteName.text.trim();
+    final siteCode = _siteCode.text.trim();
+    final siteAddress = _siteAddress.text.trim();
+    final parkingName = _parkingName.text.trim();
+    final parkingCode = _parkingCode.text.trim();
+    final parkingAddress = _parkingAddress.text.trim();
+
+    if (siteName.isEmpty ||
+        siteCode.isEmpty ||
+        parkingName.isEmpty ||
+        parkingCode.isEmpty) {
+      setState(() => _error = 'Les noms et codes du site et du parking sont obligatoires.');
+      return;
+    }
+    if (siteName.length > 120 ||
+        parkingName.length > 120 ||
+        siteCode.length > 40 ||
+        parkingCode.length > 40 ||
+        siteAddress.length > 500 ||
+        parkingAddress.length > 500) {
+      setState(() => _error = 'Un champ dépasse la longueur maximale autorisée.');
+      return;
+    }
+
+    Navigator.of(context).pop(
+      _ParkingDetailsInput(
+        siteName: siteName,
+        siteCode: siteCode,
+        siteAddress: siteAddress,
+        parkingName: parkingName,
+        parkingCode: parkingCode,
+        parkingAddress: parkingAddress,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return ContentDialog(
+      title: const Text('Modifier le site et le parking'),
+      content: SizedBox(
+        width: width < 600 ? width * .84 : 520,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Site', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              _field('Nom du site', _siteName),
+              const SizedBox(height: 8),
+              _field('Code du site', _siteCode),
+              const SizedBox(height: 8),
+              _field('Adresse du site', _siteAddress),
+              const SizedBox(height: 16),
+              const Text('Parking', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              _field('Nom du parking', _parkingName),
+              const SizedBox(height: 8),
+              _field('Code du parking', _parkingCode),
+              const SizedBox(height: 8),
+              _field('Adresse du parking', _parkingAddress),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                InfoBar(
+                  title: Text(_error!),
+                  severity: InfoBarSeverity.error,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        Button(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ParkingSpaceEditInput {
+  final String code;
+  final String rowCode;
+  final ParkingSpaceType type;
+  final ParkingSpaceStatus status;
+  final ParkingSpaceGeometry? geometry;
+
+  const _ParkingSpaceEditInput({
+    required this.code,
+    required this.rowCode,
+    required this.type,
+    required this.status,
+    required this.geometry,
+  });
+}
+
+class _EditParkingSpaceDialog extends StatefulWidget {
+  final ParkingSpace space;
+
+  const _EditParkingSpaceDialog({required this.space});
+
+  @override
+  State<_EditParkingSpaceDialog> createState() =>
+      _EditParkingSpaceDialogState();
+}
+
+class _EditParkingSpaceDialogState extends State<_EditParkingSpaceDialog> {
+  late final TextEditingController _code;
+  late final TextEditingController _rowCode;
+  late final TextEditingController _centerX;
+  late final TextEditingController _centerY;
+  late final TextEditingController _width;
+  late final TextEditingController _length;
+  late final TextEditingController _rotation;
+  late ParkingSpaceType _type;
+  late ParkingSpaceStatus _status;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final geometry = widget.space.rectangle;
+    _code = TextEditingController(text: widget.space.code);
+    _rowCode = TextEditingController(text: widget.space.rowCode ?? '');
+    _centerX = TextEditingController(text: geometry?.centerX.toStringAsFixed(2) ?? '');
+    _centerY = TextEditingController(text: geometry?.centerY.toStringAsFixed(2) ?? '');
+    _width = TextEditingController(text: geometry?.width.toStringAsFixed(2) ?? '');
+    _length = TextEditingController(text: geometry?.length.toStringAsFixed(2) ?? '');
+    _rotation = TextEditingController(
+      text: geometry?.rotationDegrees.toStringAsFixed(1) ?? '0',
+    );
+    _type = widget.space.type;
+    _status = widget.space.status;
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _rowCode.dispose();
+    _centerX.dispose();
+    _centerY.dispose();
+    _width.dispose();
+    _length.dispose();
+    _rotation.dispose();
+    super.dispose();
+  }
+
+  double? _number(TextEditingController controller) =>
+      double.tryParse(controller.text.trim().replaceAll(',', '.'));
+
+  Widget _field(
+    String label,
+    TextEditingController controller, {
+    bool numeric = false,
+  }) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label),
+          const SizedBox(height: 4),
+          TextBox(
+            controller: controller,
+            keyboardType: numeric
+                ? const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  )
+                : TextInputType.text,
+          ),
+        ],
+      );
+
+  String _typeLabel(ParkingSpaceType type) => switch (type) {
+        ParkingSpaceType.standard => 'Standard',
+        ParkingSpaceType.visitor => 'Visiteur',
+        ParkingSpaceType.delivery => 'Livraison',
+        ParkingSpaceType.restricted => 'Réservée',
+        ParkingSpaceType.charging => 'Recharge électrique',
+        ParkingSpaceType.accessible => 'PMR',
+        ParkingSpaceType.motorcycle => 'Moto',
+        ParkingSpaceType.compact => 'Compacte',
+        ParkingSpaceType.heavyGoods => 'Poids lourd',
+        ParkingSpaceType.other => 'Autre',
+      };
+
+  String _statusLabel(ParkingSpaceStatus status) => switch (status) {
+        ParkingSpaceStatus.active => 'Disponible',
+        ParkingSpaceStatus.inactive => 'Inactive',
+        ParkingSpaceStatus.blocked => 'Bloquée',
+        ParkingSpaceStatus.maintenance => 'Maintenance',
+      };
+
+  void _submit() {
+    final code = _code.text.trim();
+    final rowCode = _rowCode.text.trim();
+    if (code.isEmpty || code.length > 40 || rowCode.length > 40) {
+      setState(() => _error = 'Vérifie le code de place et le code de rangée.');
+      return;
+    }
+
+    ParkingSpaceGeometry? geometry;
+    if (widget.space.shape == ParkingSpaceShape.rectangle) {
+      final x = _number(_centerX);
+      final y = _number(_centerY);
+      final width = _number(_width);
+      final length = _number(_length);
+      final rotation = _number(_rotation);
+      if (x == null ||
+          y == null ||
+          width == null ||
+          length == null ||
+          rotation == null ||
+          ![x, y, width, length, rotation].every((value) => value.isFinite) ||
+          width <= 0 ||
+          length <= 0 ||
+          width > 30 ||
+          length > 40) {
+        setState(() => _error = 'Les coordonnées et dimensions doivent être valides.');
+        return;
+      }
+      geometry = ParkingSpaceGeometry(
+        centerX: x,
+        centerY: y,
+        width: width,
+        length: length,
+        rotationDegrees: rotation,
+      );
+    }
+
+    Navigator.of(context).pop(
+      _ParkingSpaceEditInput(
+        code: code,
+        rowCode: rowCode,
+        type: _type,
+        status: _status,
+        geometry: geometry,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return ContentDialog(
+      title: Text('Modifier la place \${widget.space.code}'),
+      content: SizedBox(
+        width: width < 600 ? width * .84 : 520,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _field('Code de la place', _code),
+              const SizedBox(height: 8),
+              _field('Rangée', _rowCode),
+              const SizedBox(height: 12),
+              Text('Type de place'),
+              const SizedBox(height: 4),
+              ComboBox<ParkingSpaceType>(
+                value: _type,
+                isExpanded: true,
+                items: [
+                  for (final value in ParkingSpaceType.values)
+                    ComboBoxItem(
+                      value: value,
+                      child: Text(_typeLabel(value)),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _type = value ?? _type),
+              ),
+              const SizedBox(height: 10),
+              Text('Disponibilité de la place'),
+              const SizedBox(height: 4),
+              ComboBox<ParkingSpaceStatus>(
+                value: _status,
+                isExpanded: true,
+                items: [
+                  for (final value in ParkingSpaceStatus.values)
+                    ComboBoxItem(
+                      value: value,
+                      child: Text(_statusLabel(value)),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _status = value ?? _status),
+              ),
+              if (widget.space.shape == ParkingSpaceShape.rectangle) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Géométrie — coordonnées en mètres dans le plan',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(child: _field('Centre X', _centerX, numeric: true)),
+                    const SizedBox(width: 10),
+                    Expanded(child: _field('Centre Y', _centerY, numeric: true)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(child: _field('Largeur', _width, numeric: true)),
+                    const SizedBox(width: 10),
+                    Expanded(child: _field('Longueur', _length, numeric: true)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _field('Rotation (degrés)', _rotation, numeric: true),
+              ] else ...[
+                const SizedBox(height: 10),
+                const InfoBar(
+                  title: Text('Géométrie polygonale'),
+                  content: Text(
+                    'La forme polygonale est conservée. Son édition par sommets sera intégrée au concepteur avancé.',
+                  ),
+                  severity: InfoBarSeverity.info,
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                InfoBar(
+                  title: Text(_error!),
+                  severity: InfoBarSeverity.error,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        Button(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
+}
+
 
 class _LocalStorageNotice extends StatelessWidget {
   final AppTheme theme;
