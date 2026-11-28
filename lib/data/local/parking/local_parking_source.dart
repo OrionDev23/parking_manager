@@ -36,6 +36,10 @@ abstract interface class LocalParkingSource {
   Future<ParkingSpace?> getSpace(String id);
   Future<void> upsertSpace(ParkingSpace space);
 
+  /// Persists multiple space changes in one local transaction. A failure
+  /// leaves every existing space unchanged and creates no partial new spaces.
+  Future<void> upsertSpaces(List<ParkingSpace> spaces);
+
   Future<List<VehicleParkingAssignment>> getAssignments({
     String? vehicleId,
     String? parkingSpaceId,
