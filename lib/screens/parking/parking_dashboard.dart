@@ -2270,23 +2270,24 @@ class _ParkingPlanPreviewState extends State<_ParkingPlanPreview> {
                   onTapUp: (details) => _handlePlanTap(details, canvasSize),
                   child: CustomPaint(
                     painter: _ParkingPlanPainter(
-                layout: widget.layout,
-                canvasDocument:
-                    ParkingCanvasDocument.fromJsonString(widget.layout.layersJson),
-                zones: widget.zones,
-                spaces: widget.spaces,
-                states: widget.states,
-                selectedSpaceId: widget.selectedSpaceId,
-                primaryColor: widget.primaryColor,
-                backgroundColor: widget.backgroundColor,
-                borderColor: widget.borderColor,
-                textColor: widget.textColor,
-                mutedColor: widget.mutedColor,
-                backgroundImage: _backgroundImage,
-                backgroundPixelWidth: widget.backgroundPixelWidth,
-                backgroundPixelHeight: widget.backgroundPixelHeight,
-                vehicleRegistrations: widget.vehicleRegistrations,
-              ),
+                      layout: widget.layout,
+                      canvasDocument: ParkingCanvasDocument.fromJsonString(
+                        widget.layout.layersJson,
+                      ),
+                      zones: widget.zones,
+                      spaces: widget.spaces,
+                      states: widget.states,
+                      selectedSpaceId: widget.selectedSpaceId,
+                      primaryColor: widget.primaryColor,
+                      backgroundColor: widget.backgroundColor,
+                      borderColor: widget.borderColor,
+                      textColor: widget.textColor,
+                      mutedColor: widget.mutedColor,
+                      backgroundImage: _backgroundImage,
+                      backgroundPixelWidth: widget.backgroundPixelWidth,
+                      backgroundPixelHeight: widget.backgroundPixelHeight,
+                      vehicleRegistrations: widget.vehicleRegistrations,
+                    ),
                   ),
                 );
               },
@@ -2618,10 +2619,10 @@ class _ParkingPlanPainter extends CustomPainter {
       canvas.drawPath(
         path,
         ui.Paint()
-          ..color = occupied
-              ? const Color(0xFF9E2435)
-              : selected
-                  ? primaryColor
+          ..color = selected
+              ? primaryColor
+              : occupied
+                  ? const Color(0xFF9E2435)
                   : color
           ..style = ui.PaintingStyle.stroke
           ..strokeWidth = selected ? 2.6 : (occupied ? 1.8 : 1.1),
@@ -2655,7 +2656,7 @@ class _ParkingPlanPainter extends CustomPainter {
         text: TextSpan(
           text: space.code,
           style: TextStyle(
-            color: textColor,
+            color: occupied ? const Color(0xFFFFFFFF) : textColor,
             fontSize: math.min(11.0, math.max(8.0, boundsHeight / 2.2)).toDouble(),
             fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
           ),
@@ -2694,7 +2695,7 @@ class _ParkingPlanPainter extends CustomPainter {
           canvas,
           ui.Offset(
             center.dx - platePainter.width / 2,
-            center.dy + label.height / 2 - 1,
+            center.dy + (label.height + platePainter.height) / 2 + 1,
           ),
         );
       }
@@ -3784,7 +3785,7 @@ class _EditParkingSpaceDialogState extends State<_EditParkingSpaceDialog> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     return ContentDialog(
-      title: Text('Modifier la place \${widget.space.code}'),
+      title: Text('Modifier la place ${widget.space.code}'),
       content: SizedBox(
         width: width < 600 ? width * .84 : 520,
         child: SingleChildScrollView(
