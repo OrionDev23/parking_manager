@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -112,7 +111,9 @@ class _ParkingSpaceDesignerDialogState
     for (final space in second) {
       final previous = byId[space.id];
       if (previous == null ||
-          previous.toJson().toString() != space.toJson().toString()) return false;
+          previous.toJson().toString() != space.toJson().toString()) {
+        return false;
+      }
     }
     return true;
   }
