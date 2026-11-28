@@ -549,7 +549,7 @@ class _ParkingSpaceDesignerDialogState
   void _replaceSpace(ParkingSpace updated) {
     final index = _spaces.indexWhere((space) => space.id == updated.id);
     if (index < 0) return;
-    _spaces[index] = updated;
+    _spaces = [..._spaces]..[index] = updated;
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
@@ -682,7 +682,7 @@ class _ParkingSpaceDesignerDialogState
         });
         if (!_isSpaceValid(candidate)) {
           setState(() {
-            _spaces.removeWhere((space) => space.id == candidate.id);
+            _spaces = _spaces.where((space) => space.id != candidate.id).toList();
             _resetDrag();
           });
           return;
@@ -753,7 +753,10 @@ class _ParkingSpaceDesignerDialogState
       final original = originals[space.id];
       final changed = original == null ||
           original.toJson().toString() != space.toJson().toString();
-      if (changed && !_isSpaceValid(space)) return;
+      if (changed && !_isSpaceValid(space)) {
+        setState(() {});
+        return;
+      }
     }
     Navigator.of(context).pop(_spaces);
   }
@@ -771,7 +774,7 @@ class _ParkingSpaceDesignerDialogState
           child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(FluentIcons.cursor_hover, size: 14),
+              Icon(FluentIcons.edit, size: 14),
               SizedBox(width: 6),
               Text('Sélectionner / déplacer'),
             ],
@@ -831,7 +834,7 @@ class _ParkingSpaceDesignerDialogState
     );
   }
 
-  Widget _buildInspector(bool compact) {
+  Widget _buildInspector() {
     final selected = _selectedSpace;
     if (selected == null) {
       return Text(
@@ -919,7 +922,7 @@ class _ParkingSpaceDesignerDialogState
                       border: Border.all(color: widget.borderColor),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: _buildInspector(compact),
+                    child: _buildInspector(),
                   );
                   final canvas = ClipRect(
                     child: LayoutBuilder(
