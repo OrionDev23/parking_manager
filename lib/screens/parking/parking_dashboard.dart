@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -15,6 +16,7 @@ import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 import 'parking_access_dialog.dart';
 import 'parking_canvas_editor_dialog.dart';
+import 'parking_space_designer_dialog.dart';
 import '../../theme.dart';
 
 class ParkingDashboard extends StatefulWidget {
@@ -432,6 +434,79 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
     }
   }
 
+
+  Future<void> _designParkingSpaces(
+    _ParkingSnapshot data,
+    AppTheme theme,
+  ) async {
+    final services = _services;
+    final layout = data.layouts.isEmpty ? null : data.layouts.first;
+    if (services == null || layout == null || kIsWeb) return;
+
+    final editedSpaces = await showDialog<List<ParkingSpace>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => ParkingSpaceDesignerDialog(
+        layout: layout,
+        zones: data.zones,
+        spaces: data.spaces,
+        backgroundBytes: data.backgroundBytes,
+        backgroundPixelWidth: data.backgroundPixelWidth,
+        backgroundPixelHeight: data.backgroundPixelHeight,
+        primaryColor: theme.color,
+        backgroundColor: theme.surfaceColor,
+        borderColor: theme.borderColor,
+        textColor: theme.textColor,
+        mutedColor: theme.mutedTextColor,
+      ),
+    );
+    if (editedSpaces == null || !mounted) return;
+    if (_services?.companyId != services.companyId) return;
+
+    final originalById = {
+      for (final space in data.spaces) space.id: space,
+    };
+    final changedSpaces = <ParkingSpace>[];
+    for (final space in editedSpaces) {
+      final original = originalById[space.id];
+      if (original == null ||
+          jsonEncode(original.toJson()) != jsonEncode(space.toJson())) {
+        changedSpaces.add(space);
+      }
+    }
+    if (changedSpaces.isEmpty) return;
+
+    try {
+      await services.local.upsertSpaces(changedSpaces);
+      if (!mounted) return;
+      _selectedSpaceId = changedSpaces.last.id;
+      _refresh(parkingLotId: layout.parkingLotId);
+      displayInfoBar(
+        context,
+        builder: (context, close) => InfoBar(
+          title: const Text('Plan des places enregistré'),
+          content: Text(
+            changedSpaces.length.toString() +
+                ' place(s) ajoutée(s) ou modifiée(s). '
+                'Toutes les modifications ont été enregistrées ensemble.',
+          ),
+          severity: InfoBarSeverity.success,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      displayInfoBar(
+        context,
+        builder: (context, close) => InfoBar(
+          title: const Text('Enregistrement du plan impossible'),
+          content: Text(error.toString()),
+          severity: InfoBarSeverity.error,
+        ),
+        duration: const Duration(seconds: 7),
+      );
+      _refresh(parkingLotId: layout.parkingLotId);
+    }
+  }
 
   Future<void> _editVectorPlan(
     _ParkingSnapshot data,
@@ -1872,6 +1947,17 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
+                  Button(
+                    onPressed: kIsWeb ? null : () => _designParkingSpaces(data, theme),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(FluentIcons.edit, size: 13),
+                        SizedBox(width: 7),
+                        Text('Concevoir les places'),
+                      ],
+                    ),
+                  ),
                   Button(
                     onPressed: kIsWeb ? null : () => _editParkingLayout(data),
                     child: const Row(
