@@ -2,13 +2,16 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/services.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 
+import '../../domain/parking/parking_designer_constraints.dart';
 import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 
-enum _DesignerMode { select, addRectangle, addPolygon, hand }
-enum _DragKind { none, move, resize, vertex, create, pan }
+enum _DesignerMode { select, addRectangle, addPolygon, hand, copy }
+enum _DragKind { none, move, resize, vertex, create, pan, copy }
 
 class ParkingSpaceDesignerDialog extends StatefulWidget {
   final ParkingLayout layout;
@@ -65,6 +68,15 @@ class _ParkingSpaceDesignerDialogState
   ui.Offset _panOffset = ui.Offset.zero;
   String? _error;
   String? _notice;
+  bool _snapToGrid = true;
+  bool _orthoMode = false;
+  bool _showGrid = true;
+  bool _spacePanHeld = false;
+  List<ParkingSpace>? _dragBeforeSpaces;
+  String? _dragBeforeSelectedSpaceId;
+  ParkingSpace? _dragCopy;
+  final List<_ParkingDesignerSnapshot> _undoStack = [];
+  final List<_ParkingDesignerSnapshot> _redoStack = [];
 
   @override
   void initState() {
@@ -87,6 +99,268 @@ class _ParkingSpaceDesignerDialogState
       if (space.id == _selectedSpaceId) return space;
     }
     return null;
+  }
+
+  _ParkingDesignerSnapshot _captureSnapshot() => _ParkingDesignerSnapshot(
+        spaces: List<ParkingSpace>.of(_spaces),
+        selectedSpaceId: _selectedSpaceId,
+      );
+
+  bool _sameSpaces(List<ParkingSpace> first, List<ParkingSpace> second) {
+    if (first.length != second.length) return false;
+    final byId = {for (final space in first) space.id: space};
+    for (final space in second) {
+      final previous = byId[space.id];
+      if (previous == null ||
+          previous.toJson().toString() != space.toJson().toString()) return false;
+    }
+    return true;
+  }
+
+  void _pushHistory(_ParkingDesignerSnapshot before) {
+    if (_sameSpaces(before.spaces, _spaces)) return;
+    _undoStack.add(before);
+    if (_undoStack.length > 100) _undoStack.removeAt(0);
+    _redoStack.clear();
+  }
+
+  void _commitDragHistory() {
+    final before = _dragBeforeSpaces;
+    if (before != null) {
+      _pushHistory(_ParkingDesignerSnapshot(
+        spaces: before,
+        selectedSpaceId: _dragBeforeSelectedSpaceId,
+      ));
+    }
+  }
+
+  void _undo() {
+    if (_undoStack.isEmpty) return;
+    final current = _captureSnapshot();
+    final previous = _undoStack.removeLast();
+    _redoStack.add(current);
+    setState(() {
+      _spaces = List<ParkingSpace>.of(previous.spaces);
+      _selectedSpaceId = previous.selectedSpaceId;
+      _polygonDraft = [];
+      _mode = _DesignerMode.select;
+      _resetDrag();
+      _notice = 'Dernière opération annulée.';
+      _error = null;
+    });
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    final current = _captureSnapshot();
+    final next = _redoStack.removeLast();
+    _undoStack.add(current);
+    setState(() {
+      _spaces = List<ParkingSpace>.of(next.spaces);
+      _selectedSpaceId = next.selectedSpaceId;
+      _polygonDraft = [];
+      _mode = _DesignerMode.select;
+      _resetDrag();
+      _notice = 'Opération rétablie.';
+      _error = null;
+    });
+  }
+
+  ParkingPoint _snapPoint(ParkingPoint point) => _snapToGrid
+      ? snapParkingCoordinate(point, widget.layout.gridStepM) : point;
+
+  ParkingPoint _constrainDelta(ParkingPoint delta,{bool orthogonal=false}) =>
+      constrainParkingDisplacement(delta,
+        orthogonal: orthogonal && _orthoMode,
+        snapToGrid: _snapToGrid,
+        gridStepM: widget.layout.gridStepM);
+
+  ParkingPoint _constrainPoint(ParkingPoint anchor, ParkingPoint target) {
+    final delta = _constrainDelta(
+      ParkingPoint(x: target.x-anchor.x,y: target.y-anchor.y),
+      orthogonal: true,
+    );
+    return _snapPoint(ParkingPoint(x:anchor.x+delta.x,y:anchor.y+delta.y));
+  }
+
+  void _setMode(_DesignerMode mode,String notice) {
+    setState(() {
+      _mode=mode;
+      if(mode!=_DesignerMode.addPolygon) _polygonDraft=[];
+      _notice=notice;
+      _error=null;
+    });
+  }
+
+  void _zoomAt(ui.Offset focalPoint,double factor) {
+    final size=_canvasSize;
+    final nextZoom=(_zoom*factor).clamp(0.5,8).toDouble();
+    if(nextZoom==_zoom) return;
+    setState(() {
+      if(size!=null && _zoom>0) {
+        final ratio=nextZoom/_zoom;
+        final fromCenter=ui.Offset(focalPoint.dx-size.width/2,focalPoint.dy-size.height/2);
+        _panOffset=ui.Offset(
+          fromCenter.dx*(1-ratio)+_panOffset.dx*ratio,
+          fromCenter.dy*(1-ratio)+_panOffset.dy*ratio,
+        );
+      }
+      _zoom=nextZoom;
+    });
+  }
+
+  void _nudgeSelected(double dx,double dy,{required bool large}) {
+    final selected=_selectedSpace;
+    if(selected==null) return;
+    final before=_captureSnapshot();
+    final step=widget.layout.gridStepM*(large?10:1);
+    final candidate=_moveSpace(selected,dx*step,dy*step);
+    setState(()=>_replaceSpace(candidate));
+    if(!_isSpaceValid(candidate)) {
+      setState(() {
+        _replaceSpace(selected);
+        _notice='Déplacement clavier refusé : géométrie invalide.';
+      });
+      return;
+    }
+    _pushHistory(before);
+    setState(()=>_notice='Place déplacée par pas de ${step.toStringAsFixed(2)} m.');
+  }
+
+  void _rotateSelected(double degrees) {
+    final selected=_selectedSpace;
+    if(selected==null) return;
+    ParkingSpace candidate;
+    if(selected.shape==ParkingSpaceShape.rectangle) {
+      final geometry=selected.rectangle!;
+      candidate=_copySpace(selected,rectangle:ParkingSpaceGeometry(
+        centerX:geometry.centerX,centerY:geometry.centerY,
+        width:geometry.width,length:geometry.length,
+        rotationDegrees:geometry.rotationDegrees+degrees,
+      ));
+    } else {
+      final points=selected.polygon!.points;
+      final cx=points.map((p)=>p.x).reduce((a,b)=>a+b)/points.length;
+      final cy=points.map((p)=>p.y).reduce((a,b)=>a+b)/points.length;
+      final radians=degrees*math.pi/180, c=math.cos(radians), si=math.sin(radians);
+      candidate=_copySpace(selected,polygon:ParkingPolygon(points:[
+        for(final p in points) ParkingPoint(
+          x:cx+(p.x-cx)*c-(p.y-cy)*si,
+          y:cy+(p.x-cx)*si+(p.y-cy)*c,
+        ),
+      ]));
+    }
+    final before=_captureSnapshot();
+    setState(()=>_replaceSpace(candidate));
+    if(!_isSpaceValid(candidate)) {
+      setState(() {
+        _replaceSpace(selected);
+        _notice='Rotation refusée : la place sortirait de sa zone ou chevaucherait une autre place.';
+      });
+      return;
+    }
+    _pushHistory(before);
+    setState(()=>_notice='Rotation appliquée (${degrees.toStringAsFixed(0)}°).');
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node,KeyEvent event) {
+    if(event is KeyUpEvent) {
+      if(event.logicalKey==LogicalKeyboardKey.space) {
+        if(_spacePanHeld) setState(()=>_spacePanHeld=false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if(event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key=event.logicalKey;
+    final control=HardwareKeyboard.instance.isControlPressed||HardwareKeyboard.instance.isMetaPressed;
+    final shift=HardwareKeyboard.instance.isShiftPressed;
+    if(key==LogicalKeyboardKey.space) {
+      if(!_spacePanHeld) setState(()=>_spacePanHeld=true);
+      return KeyEventResult.handled;
+    }
+    if(control && key==LogicalKeyboardKey.keyZ) {
+      if(shift) {_redo();} else {_undo();}
+      return KeyEventResult.handled;
+    }
+    if(control && key==LogicalKeyboardKey.keyY) {_redo();return KeyEventResult.handled;}
+    if(control && key==LogicalKeyboardKey.keyD) {
+      _setMode(_DesignerMode.copy,'Copie continue : fais glisser une place pour en créer une copie.');
+      return KeyEventResult.handled;
+    }
+    switch(key) {
+      case LogicalKeyboardKey.escape:
+        _cancelActiveCommand(); return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyV:
+        _setMode(_DesignerMode.select,'Sélection : clique ou déplace une place.');
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyM:
+        _setMode(_DesignerMode.select,'Déplacement : fais glisser une place.');
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyH:
+        _setMode(_DesignerMode.hand,'Navigation : fais glisser le plan. Espace maintenu = déplacement temporaire.');
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyR:
+        if(widget.zones.isNotEmpty) _setMode(_DesignerMode.addRectangle,'Rectangle : fais glisser pour tracer une place.');
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyP:
+        if(widget.zones.isNotEmpty) _setMode(_DesignerMode.addPolygon,'Polygone : clique pour placer les sommets, Entrée pour terminer.');
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f9:
+        setState(()=>_snapToGrid=!_snapToGrid);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f7:
+        setState(()=>_showGrid=!_showGrid);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f8:
+        setState(()=>_orthoMode=!_orthoMode);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.enter:
+        if(_mode==_DesignerMode.addPolygon && _polygonDraft.length>=3) _finishPolygon();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+        _nudgeSelected(-1,0,large:shift);return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        _nudgeSelected(1,0,large:shift);return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowUp:
+        _nudgeSelected(0,1,large:shift);return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+        _nudgeSelected(0,-1,large:shift);return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyQ:
+        _rotateSelected(-15);return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyE:
+        _rotateSelected(15);return KeyEventResult.handled;
+      case LogicalKeyboardKey.add:
+      case LogicalKeyboardKey.equal:
+        _zoomAt(_canvasSize==null?ui.Offset.zero:ui.Offset(_canvasSize!.width/2,_canvasSize!.height/2),1.2);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.minus:
+      case LogicalKeyboardKey.subtract:
+        _zoomAt(_canvasSize==null?ui.Offset.zero:ui.Offset(_canvasSize!.width/2,_canvasSize!.height/2),1/1.2);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.digit0:
+      case LogicalKeyboardKey.numpad0:
+        setState(() {_zoom=1;_panOffset=ui.Offset.zero;});
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
+
+  void _cancelActiveCommand() {
+    setState(() {
+      final before=_dragBeforeSpaces;
+      if(before!=null) {
+        _spaces=List<ParkingSpace>.of(before);
+        _selectedSpaceId=_dragBeforeSelectedSpaceId;
+      }
+      _resetDrag();
+      _polygonDraft=[];
+      _mode=_DesignerMode.select;
+      _spacePanHeld=false;
+      _error=null;
+      _notice='Commande annulée.';
+    });
   }
 
   ParkingZone? get _activeZone {
@@ -495,12 +769,10 @@ class _ParkingSpaceDesignerDialogState
         setState(() => _error = 'Crée une zone avant de dessiner une place.');
         return;
       }
-      final world = _toWorld(details.localPosition, size);
-      final gridStep = widget.layout.gridStepM;
-      final snapped = ParkingPoint(
-        x: (world.x / gridStep).round() * gridStep,
-        y: (world.y / gridStep).round() * gridStep,
-      );
+      final world = _toWorld(details.localPosition,size);
+      final snapped = _polygonDraft.isEmpty
+          ? _snapPoint(world)
+          : _constrainPoint(_polygonDraft.last,world);
       if (_polygonDraft.isNotEmpty) {
         final last = _polygonDraft.last;
         final distance = math.sqrt(
@@ -528,60 +800,53 @@ class _ParkingSpaceDesignerDialogState
   }
 
   void _onPanStart(DragStartDetails details) {
-    final size = _canvasSize;
-    if (size == null) return;
-    final world = _toWorld(details.localPosition, size);
+    final size=_canvasSize;
+    if(size==null) return;
+    final world=_toWorld(details.localPosition,size);
+    final before=List<ParkingSpace>.of(_spaces);
+    final beforeSelected=_selectedSpaceId;
     setState(() {
-      _error = null;
-      _notice = null;
-      _dragStartWorld = world;
-      _draftStart = null;
-      _draftEnd = null;
-      _dragOriginal = null;
-      _activeVertexIndex = null;
-      if (_mode == _DesignerMode.hand) {
-        _dragKind = _DragKind.pan;
-        return;
+      _dragBeforeSpaces=before;
+      _dragBeforeSelectedSpaceId=beforeSelected;
+      _error=null;_notice=null;
+      _dragStartWorld=world;_draftStart=null;_draftEnd=null;
+      _dragOriginal=null;_dragCopy=null;_activeVertexIndex=null;
+      if(_mode==_DesignerMode.hand||_spacePanHeld) {
+        _dragKind=_DragKind.pan;return;
       }
-      if (_mode == _DesignerMode.addPolygon) {
-        _dragKind = _DragKind.none;
-        return;
+      if(_mode==_DesignerMode.addPolygon) {
+        _dragKind=_DragKind.none;return;
       }
-      if (_mode == _DesignerMode.addRectangle) {
-        if (_activeZone == null) {
-          _error = 'Crée une zone avant d’ajouter des places.';
-          return;
-        }
-        _dragKind = _DragKind.create;
-        _draftStart = world;
-        _draftEnd = world;
-        return;
+      if(_mode==_DesignerMode.copy) {
+        final hit=_hitSpace(world);
+        if(hit==null) {_dragKind=_DragKind.none;return;}
+        final duplicate=_duplicateSpace(hit);
+        _selectedSpaceId=hit.id;
+        _dragOriginal=hit;_dragCopy=duplicate;
+        _spaces=[..._spaces,duplicate];
+        _dragKind=_DragKind.copy;return;
       }
-
-      final hit = _hitSpace(world);
-      _selectedSpaceId = hit?.id;
-      if (hit == null) {
-        _dragKind = _DragKind.none;
-        return;
+      if(_mode==_DesignerMode.addRectangle) {
+        if(_activeZone==null) {_error='Crée une zone avant d’ajouter des places.';return;}
+        final start=_snapPoint(world);
+        _dragStartWorld=start;_dragKind=_DragKind.create;
+        _draftStart=start;_draftEnd=start;return;
       }
-      _dragOriginal = hit;
-      if (hit.shape == ParkingSpaceShape.polygon) {
-        final vertex = _hitVertexHandle(hit, details.localPosition, size);
-        if (vertex != null) {
-          _dragKind = _DragKind.vertex;
-          _activeVertexIndex = vertex;
-        } else {
-          _dragKind = _DragKind.move;
-        }
+      final hit=_hitSpace(world);
+      _selectedSpaceId=hit?.id;
+      if(hit==null) {_dragKind=_DragKind.none;return;}
+      _dragOriginal=hit;
+      if(hit.shape==ParkingSpaceShape.polygon) {
+        final vertex=_hitVertexHandle(hit,details.localPosition,size);
+        if(vertex!=null) {_dragKind=_DragKind.vertex;_activeVertexIndex=vertex;}
+        else {_dragKind=_DragKind.move;}
       } else {
-        final corner = _hitRectangleHandle(hit, details.localPosition, size);
-        if (corner != null) {
-          _dragKind = _DragKind.resize;
-          _resizeSignX = (corner == 1 || corner == 2) ? 1 : -1;
-          _resizeSignY = (corner == 2 || corner == 3) ? 1 : -1;
-        } else {
-          _dragKind = _DragKind.move;
-        }
+        final corner=_hitRectangleHandle(hit,details.localPosition,size);
+        if(corner!=null) {
+          _dragKind=_DragKind.resize;
+          _resizeSignX=(corner==1||corner==2)?1:-1;
+          _resizeSignY=(corner==2||corner==3)?1:-1;
+        } else {_dragKind=_DragKind.move;}
       }
     });
   }
@@ -671,48 +936,41 @@ class _ParkingSpaceDesignerDialogState
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
-    final size = _canvasSize;
-    final start = _dragStartWorld;
-    if (size == null || start == null) return;
-    if (_dragKind == _DragKind.pan) {
-      setState(() => _panOffset += details.delta);
-      return;
+    final size=_canvasSize,start=_dragStartWorld;
+    if(size==null||start==null) return;
+    if(_dragKind==_DragKind.pan) {
+      setState(()=>_panOffset+=details.delta);return;
     }
-    final current = _toWorld(details.localPosition, size);
+    final current=_toWorld(details.localPosition,size);
     setState(() {
-      switch (_dragKind) {
+      switch(_dragKind) {
         case _DragKind.create:
-          _draftEnd = current;
-          break;
+          _draftEnd=_snapPoint(current);break;
         case _DragKind.move:
-          final original = _dragOriginal;
-          if (original != null) {
-            _replaceSpace(_moveSpace(
-              original,
-              current.x - start.x,
-              current.y - start.y,
-            ));
+        case _DragKind.copy:
+          final original=_dragKind==_DragKind.copy?_dragCopy:_dragOriginal;
+          if(original!=null) {
+            final delta=_constrainDelta(ParkingPoint(x:current.x-start.x,y:current.y-start.y),orthogonal:true);
+            _replaceSpace(_moveSpace(original,delta.x,delta.y));
           }
           break;
         case _DragKind.resize:
-          final original = _dragOriginal;
-          if (original != null) {
-            _replaceSpace(_resizeRectangle(original, start, current));
+          final original=_dragOriginal;
+          if(original!=null) {
+            final delta=_constrainDelta(ParkingPoint(x:current.x-start.x,y:current.y-start.y));
+            _replaceSpace(_resizeRectangle(original,start,ParkingPoint(x:start.x+delta.x,y:start.y+delta.y)));
           }
           break;
         case _DragKind.vertex:
-          final original = _dragOriginal;
-          final index = _activeVertexIndex;
-          if (original != null && index != null) {
-            final points = [...original.polygon!.points];
-            points[index] = current;
-            _replaceSpace(
-              _copySpace(original, polygon: ParkingPolygon(points: points)),
-            );
+          final original=_dragOriginal,index=_activeVertexIndex;
+          if(original!=null&&index!=null) {
+            final points=[...original.polygon!.points];
+            final anchor=index>0?points[index-1]:points[(index+1)%points.length];
+            points[index]=_orthoMode?_constrainPoint(anchor,current):_snapPoint(current);
+            _replaceSpace(_copySpace(original,polygon:ParkingPolygon(points:points)));
           }
           break;
         case _DragKind.none:
-          break;
         case _DragKind.pan:
           break;
       }
@@ -735,6 +993,33 @@ class _ParkingSpaceDesignerDialogState
     throw StateError('Impossible de générer un code de place disponible.');
   }
 
+  String _nextSpaceId() {
+    final timestamp=DateTime.now().microsecondsSinceEpoch;
+    var candidate='space_$timestamp';
+    var suffix=0;
+    while(_spaces.any((space)=>space.id==candidate)) {
+      suffix++;candidate='space_${timestamp}_$suffix';
+    }
+    return candidate;
+  }
+
+  ParkingSpace _duplicateSpace(ParkingSpace source) {
+    final zone=widget.zones.firstWhere((item)=>item.id==source.parkingZoneId);
+    final now=DateTime.now().toUtc();
+    final order=_spaces.where((space)=>space.parkingZoneId==zone.id).fold<int>(
+      -1,(current,space)=>current>space.sortOrder?current:space.sortOrder,
+    )+1;
+    return ParkingSpace(
+      id:_nextSpaceId(),companyId:source.companyId,parkingZoneId:source.parkingZoneId,
+      code:_nextSpaceCode(zone),type:source.type,status:ParkingSpaceStatus.active,
+      shape:source.shape,rectangle:source.rectangle,polygon:source.polygon,
+      rowCode:source.rowCode,sortOrder:order,
+      maxLengthMm:source.maxLengthMm,maxWidthMm:source.maxWidthMm,
+      maxHeightMm:source.maxHeightMm,maxWeightKg:source.maxWeightKg,
+      createdAt:now,updatedAt:now,
+    );
+  }
+
   ParkingSpace _createRectangle(
     ParkingZone zone,
     ParkingPoint first,
@@ -754,7 +1039,7 @@ class _ParkingSpaceDesignerDialogState
             ) +
         1;
     return ParkingSpace(
-      id: 'space_${now.microsecondsSinceEpoch}',
+      id: _nextSpaceId(),
       companyId: widget.layout.companyId,
       parkingZoneId: zone.id,
       code: _nextSpaceCode(zone),
@@ -794,7 +1079,7 @@ class _ParkingSpaceDesignerDialogState
     late final ParkingSpace candidate;
     try {
       candidate = ParkingSpace(
-        id: 'space_${now.microsecondsSinceEpoch}',
+        id: _nextSpaceId(),
         companyId: widget.layout.companyId,
         parkingZoneId: zone.id,
         code: _nextSpaceCode(zone),
@@ -812,6 +1097,7 @@ class _ParkingSpaceDesignerDialogState
       return;
     }
 
+    final historyBefore = _captureSnapshot();
     setState(() {
       _spaces = [..._spaces, candidate];
       _selectedSpaceId = candidate.id;
@@ -823,6 +1109,7 @@ class _ParkingSpaceDesignerDialogState
       });
       return;
     }
+    _pushHistory(historyBefore);
     setState(() {
       _polygonDraft = [];
       _mode = _DesignerMode.select;
@@ -841,94 +1128,84 @@ class _ParkingSpaceDesignerDialogState
   }
 
   void _resetDrag() {
-    _dragKind = _DragKind.none;
-    _dragStartWorld = null;
-    _draftStart = null;
-    _draftEnd = null;
-    _dragOriginal = null;
-    _activeVertexIndex = null;
+    _dragKind=_DragKind.none;_dragStartWorld=null;
+    _draftStart=null;_draftEnd=null;_dragOriginal=null;_dragCopy=null;
+    _activeVertexIndex=null;_dragBeforeSpaces=null;_dragBeforeSelectedSpaceId=null;
   }
 
   void _onPanEnd(DragEndDetails details) {
-    final original = _dragOriginal;
-    final kind = _dragKind;
-    if (kind == _DragKind.create) {
-      final zone = _activeZone;
-      final first = _draftStart;
-      final second = _draftEnd;
-      if (zone != null && first != null && second != null) {
-        final width = (first.x - second.x).abs();
-        final length = (first.y - second.y).abs();
-        if (width < 0.5 || length < 0.8) {
-          setState(() {
-            _error = 'Trace une place d’au moins 0,50 × 0,80 m.';
-            _resetDrag();
-          });
+    final original=_dragOriginal,kind=_dragKind;
+    if(kind==_DragKind.pan||kind==_DragKind.none) {setState(_resetDrag);return;}
+    if(kind==_DragKind.create) {
+      final zone=_activeZone,first=_draftStart,second=_draftEnd;
+      if(zone!=null&&first!=null&&second!=null) {
+        final width=(first.x-second.x).abs(),length=(first.y-second.y).abs();
+        if(width<0.5||length<0.8) {
+          setState(() {_error='Trace une place d’au moins 0,50 × 0,80 m.';_resetDrag();});
           return;
         }
-        final gridStep = widget.layout.gridStepM;
-        final snappedFirst = ParkingPoint(
-          x: (first.x / gridStep).round() * gridStep,
-          y: (first.y / gridStep).round() * gridStep,
-        );
-        final snappedSecond = ParkingPoint(
-          x: (second.x / gridStep).round() * gridStep,
-          y: (second.y / gridStep).round() * gridStep,
-        );
-        final snappedWidth = (snappedFirst.x - snappedSecond.x).abs();
-        final snappedLength = (snappedFirst.y - snappedSecond.y).abs();
-        if (snappedWidth < 0.5 || snappedLength < 0.8) {
-          setState(() {
-            _error = 'La place est trop petite après alignement sur la grille.';
-            _resetDrag();
-          });
+        final candidate=_createRectangle(zone,first,second);
+        setState(() {_spaces=[..._spaces,candidate];_selectedSpaceId=candidate.id;});
+        if(!_isSpaceValid(candidate)) {
+          setState(() {_spaces=_spaces.where((space)=>space.id!=candidate.id).toList();_resetDrag();});
           return;
         }
-        final candidate = _createRectangle(zone, snappedFirst, snappedSecond);
+        _commitDragHistory();
         setState(() {
-          _spaces = [..._spaces, candidate];
-          _selectedSpaceId = candidate.id;
+          _notice='Place ${candidate.code} créée. Tu peux la déplacer ou la redimensionner.';
+          _mode=_DesignerMode.select;_resetDrag();
         });
-        if (!_isSpaceValid(candidate)) {
-          setState(() {
-            _spaces = _spaces.where((space) => space.id != candidate.id).toList();
-            _resetDrag();
-          });
-          return;
-        }
+        return;
+      }
+    }
+    if(kind==_DragKind.copy) {
+      final copy=_dragCopy;
+      ParkingSpace? edited;
+      if(copy!=null) {
+        for(final space in _spaces) {if(space.id==copy.id) {edited=space;break;}}
+      }
+      if(edited==null||!_isSpaceValid(edited)) {
         setState(() {
-          _notice = 'Place ${candidate.code} créée. Tu peux la déplacer ou la redimensionner.';
-          _mode = _DesignerMode.select;
+          if(copy!=null) _spaces=_spaces.where((space)=>space.id!=copy.id).toList();
+          _selectedSpaceId=original?.id;
+          _error='Copie refusée : déplace-la sans chevaucher une autre place.';
           _resetDrag();
         });
         return;
       }
-    } else if (original != null &&
-        (kind == _DragKind.move ||
-            kind == _DragKind.resize ||
-            kind == _DragKind.vertex)) {
-      final edited = _spaces.firstWhere((space) => space.id == original.id);
-      if (!_isSpaceValid(edited)) {
-        setState(() {
-          _replaceSpace(original);
-          _notice = 'Modification annulée : géométrie invalide.';
-          _resetDrag();
-        });
-        return;
-      }
+      _commitDragHistory();
       setState(() {
-        _notice = 'Place ${edited.code} modifiée.';
+        _selectedSpaceId=edited!.id;
+        _notice='Copie ${edited.code} créée. Le mode copie reste actif.';
         _resetDrag();
       });
+      return;
+    }
+    if(original!=null&&(kind==_DragKind.move||kind==_DragKind.resize||kind==_DragKind.vertex)) {
+      final edited=_spaces.firstWhere((space)=>space.id==original.id);
+      if(!_isSpaceValid(edited)) {
+        setState(() {
+          _replaceSpace(original);_selectedSpaceId=original.id;
+          _notice='Modification annulée : géométrie invalide.';_resetDrag();
+        });
+        return;
+      }
+      _commitDragHistory();
+      setState(() {_notice='Place ${edited.code} modifiée.';_resetDrag();});
       return;
     }
     setState(_resetDrag);
   }
 
   void _onPanCancel() {
-    final original = _dragOriginal;
     setState(() {
-      if (original != null) _replaceSpace(original);
+      final before=_dragBeforeSpaces;
+      if(before!=null) {
+        _spaces=List<ParkingSpace>.of(before);
+        _selectedSpaceId=_dragBeforeSelectedSpaceId;
+      } else if(_dragOriginal!=null) {
+        _replaceSpace(_dragOriginal!);
+      }
       _resetDrag();
     });
   }
@@ -988,11 +1265,9 @@ class _ParkingSpaceDesignerDialogState
           child: const Text('Déplacer le plan'),
         ),
         Button(
-          onPressed: _zoom <= 0.5
-              ? null
-              : () => setState(
-                    () => _zoom = (_zoom / 1.25).clamp(0.5, 8).toDouble(),
-                  ),
+          onPressed: _zoom <= 0.5 ? null : () => _zoomAt(
+            _canvasSize==null?ui.Offset.zero:ui.Offset(_canvasSize!.width/2,_canvasSize!.height/2),1/1.25,
+          ),
           child: const Text('−'),
         ),
         Text(
@@ -1000,33 +1275,32 @@ class _ParkingSpaceDesignerDialogState
           style: TextStyle(color: widget.mutedColor, fontSize: 11),
         ),
         Button(
-          onPressed: _zoom >= 8
-              ? null
-              : () => setState(
-                    () => _zoom = (_zoom * 1.25).clamp(0.5, 8).toDouble(),
-                  ),
+          onPressed: _zoom >= 8 ? null : () => _zoomAt(
+            _canvasSize==null?ui.Offset.zero:ui.Offset(_canvasSize!.width/2,_canvasSize!.height/2),1.25,
+          ),
           child: const Text('+'),
         ),
         Button(
-          onPressed: _zoom == 1 && _panOffset == ui.Offset.zero
-              ? null
-              : () => setState(() {
-                    _zoom = 1;
-                    _panOffset = ui.Offset.zero;
-                  }),
-          child: const Text('Recentrer'),
+          onPressed: _zoom==1&&_panOffset==ui.Offset.zero?null:()=>setState(() {_zoom=1;_panOffset=ui.Offset.zero;}),
+          child: const Text('Recentrer (0)'),
         ),
+        Button(onPressed:_undoStack.isEmpty?null:_undo,child:const Text('Annuler Ctrl+Z')),
+        Button(onPressed:_redoStack.isEmpty?null:_redo,child:const Text('Rétablir Ctrl+Y')),
+        Button(onPressed:()=>setState(()=>_snapToGrid=!_snapToGrid),
+          child:Text('Snap F9 ${_snapToGrid?"ON":"OFF"}')),
+        Button(onPressed:()=>setState(()=>_orthoMode=!_orthoMode),
+          child:Text('Ortho F8 ${_orthoMode?"ON":"OFF"}')),
+        Button(onPressed:()=>setState(()=>_showGrid=!_showGrid),
+          child:Text('Grille F7 ${_showGrid?"ON":"OFF"}')),
+        Button(onPressed:()=>_setMode(_DesignerMode.copy,'Copie continue : fais glisser une place pour créer une copie.'),
+          child:const Text('Copie continue Ctrl+D')),
         FilledButton(
           onPressed: widget.zones.isEmpty
               ? null
-              : () => setState(() {
-                    _polygonDraft = [];
-                    _mode = _mode == _DesignerMode.addRectangle
-                        ? _DesignerMode.select
-                        : _DesignerMode.addRectangle;
-                    _notice = 'Glisse sur le plan pour tracer une place rectangulaire.';
-                    _error = null;
-                  }),
+              : () => _setMode(
+                    _mode==_DesignerMode.addRectangle?_DesignerMode.select:_DesignerMode.addRectangle,
+                    'Rectangle : fais glisser pour tracer une place (R).',
+                  ),
           child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1039,12 +1313,8 @@ class _ParkingSpaceDesignerDialogState
         Button(
           onPressed: widget.zones.isEmpty || _mode == _DesignerMode.addPolygon
               ? null
-              : () => setState(() {
-                    _mode = _DesignerMode.addPolygon;
-                    _polygonDraft = [];
-                    _notice = 'Clique successivement pour placer les sommets du polygone.';
-                    _error = null;
-                  }),
+              : () => _setMode(_DesignerMode.addPolygon,
+                    'Polygone : clique pour placer les sommets (P), Entrée pour terminer.'),
           child: const Text('Ajouter polygone'),
         ),
         if (_mode == _DesignerMode.addPolygon) ...[
@@ -1149,7 +1419,10 @@ class _ParkingSpaceDesignerDialogState
     final dialogHeight = math.min(900.0, screen.height - 24).toDouble();
     final compact = dialogWidth < 760;
 
-    return ContentDialog(
+    return Focus(
+      autofocus:true,
+      onKeyEvent:_handleKeyEvent,
+      child:ContentDialog(
       constraints: BoxConstraints.tight(Size(dialogWidth, dialogHeight)),
       title: const Text('Concepteur des places de parking'),
       content: SizedBox(
@@ -1181,14 +1454,18 @@ class _ParkingSpaceDesignerDialogState
                           canvasConstraints.maxHeight,
                         );
                         _canvasSize = size;
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapUp: _onTapUp,
-                          onPanStart: _onPanStart,
-                          onPanUpdate: _onPanUpdate,
-                          onPanEnd: _onPanEnd,
-                          onPanCancel: _onPanCancel,
-                          child: CustomPaint(
+                        return Listener(
+                          onPointerSignal:(signal) {
+                            if(signal is PointerScrollEvent) {
+                              _zoomAt(signal.localPosition,signal.scrollDelta.dy<0?1.1:1/1.1);
+                            }
+                          },
+                          child:GestureDetector(
+                            behavior:HitTestBehavior.opaque,
+                            onTapUp:_onTapUp,onPanStart:_onPanStart,
+                            onPanUpdate:_onPanUpdate,onPanEnd:_onPanEnd,
+                            onPanCancel:_onPanCancel,
+                            child:CustomPaint(
                             size: size,
                             painter: _ParkingSpaceDesignerPainter(
                               layout: widget.layout,
@@ -1198,7 +1475,8 @@ class _ParkingSpaceDesignerDialogState
                               draftStart: _draftStart,
                               draftEnd: _draftEnd,
                               polygonDraft: _polygonDraft,
-                              zoom: _zoom,
+                              showGrid:_showGrid,
+                              zoom:_zoom,
                               panOffset: _panOffset,
                               backgroundImage: _backgroundImage,
                               backgroundPixelWidth: widget.backgroundPixelWidth,
@@ -1208,6 +1486,7 @@ class _ParkingSpaceDesignerDialogState
                               borderColor: widget.borderColor,
                               textColor: widget.textColor,
                               mutedColor: widget.mutedColor,
+                            ),
                             ),
                           ),
                         );
@@ -1268,8 +1547,15 @@ class _ParkingSpaceDesignerDialogState
           child: const Text('Enregistrer les places'),
         ),
       ],
+      ),
     );
   }
+}
+
+class _ParkingDesignerSnapshot {
+  final List<ParkingSpace> spaces;
+  final String? selectedSpaceId;
+  const _ParkingDesignerSnapshot({required this.spaces,required this.selectedSpaceId});
 }
 
 class _ParkingSpaceDesignerPainter extends CustomPainter {
@@ -1280,6 +1566,7 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
   final ParkingPoint? draftStart;
   final ParkingPoint? draftEnd;
   final List<ParkingPoint> polygonDraft;
+  final bool showGrid;
   final double zoom;
   final ui.Offset panOffset;
   final ui.Image? backgroundImage;
@@ -1299,6 +1586,7 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
     required this.draftStart,
     required this.draftEnd,
     required this.polygonDraft,
+    required this.showGrid,
     required this.zoom,
     required this.panOffset,
     required this.backgroundImage,
@@ -1455,22 +1743,19 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
         ..strokeWidth = 1.4,
     );
 
-    final gridStep = math.max(
-      layout.gridStepM,
-      math.max(layout.widthM, layout.heightM) / 80,
-    ).toDouble();
-    final gridPaint = ui.Paint()
-      ..color = borderColor.withValues(alpha: .22)
-      ..strokeWidth = .7;
-    for (var x = gridStep; x < layout.widthM; x += gridStep) {
-      final a = _screen(ParkingPoint(x: x, y: 0), size, scale);
-      final b = _screen(ParkingPoint(x: x, y: layout.heightM), size, scale);
-      canvas.drawLine(a, b, gridPaint);
-    }
-    for (var y = gridStep; y < layout.heightM; y += gridStep) {
-      final a = _screen(ParkingPoint(x: 0, y: y), size, scale);
-      final b = _screen(ParkingPoint(x: layout.widthM, y: y), size, scale);
-      canvas.drawLine(a, b, gridPaint);
+    if(showGrid) {
+      final gridStep=math.max(layout.gridStepM,math.max(layout.widthM,layout.heightM)/80).toDouble();
+      final gridPaint=ui.Paint()..color=borderColor.withValues(alpha:.22)..strokeWidth=.7;
+      for(var x=gridStep;x<layout.widthM;x+=gridStep) {
+        final a=_screen(ParkingPoint(x:x,y:0),size,scale);
+        final b=_screen(ParkingPoint(x:x,y:layout.heightM),size,scale);
+        canvas.drawLine(a,b,gridPaint);
+      }
+      for(var y=gridStep;y<layout.heightM;y+=gridStep) {
+        final a=_screen(ParkingPoint(x:0,y:y),size,scale);
+        final b=_screen(ParkingPoint(x:layout.widthM,y:y),size,scale);
+        canvas.drawLine(a,b,gridPaint);
+      }
     }
 
     for (final zone in zones) {
