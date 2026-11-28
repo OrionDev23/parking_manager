@@ -335,7 +335,6 @@ class _ParkingSpaceDesignerDialogState
         _zoomAt(_canvasSize==null?ui.Offset.zero:ui.Offset(_canvasSize!.width/2,_canvasSize!.height/2),1.2);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.minus:
-      case LogicalKeyboardKey.subtract:
         _zoomAt(_canvasSize==null?ui.Offset.zero:ui.Offset(_canvasSize!.width/2,_canvasSize!.height/2),1/1.2);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.digit0:
