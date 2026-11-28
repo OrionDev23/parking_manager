@@ -282,6 +282,22 @@ void main() {
       expect(persisted.single.rectangle!.centerX, 5);
     });
 
+    test('bulk space updates persist new and edited spaces together', () async {
+      await seedConfiguration();
+
+      await parking.upsertSpaces([
+        space(id: 'space-001', code: 'A-01', x: 6),
+        space(id: 'space-bulk-new', code: 'A-02', x: 9),
+      ]);
+
+      final persisted = await parking.getSpaces('zone-001');
+      expect(persisted, hasLength(2));
+      expect(persisted.firstWhere((item) => item.id == 'space-001')
+          .rectangle!.centerX, 6);
+      expect(persisted.firstWhere((item) => item.id == 'space-bulk-new')
+          .rectangle!.centerX, 9);
+    });
+
     test('rejects a rectangular place whose edge crosses a concave zone notch', () async {
       final newSite = site(id: 'site-concave');
       final newLot = lot(id: 'lot-concave', parentSiteId: newSite.id);
