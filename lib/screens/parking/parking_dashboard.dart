@@ -1721,6 +1721,19 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
           ),
           const SizedBox(height: 22),
         ],
+        if (selectedSpace != null)
+          _SpaceInspector(
+            space: selectedSpace,
+            assignment: selectedAssignment,
+            theme: theme,
+            stateLabel: _stateLabel(states[selectedSpace.id]!),
+            stateColor: _stateColor(states[selectedSpace.id]!, theme),
+            vehicle: selectedVehicle,
+            onEditSpace: () => _editParkingSpace(selectedSpace!, data),
+          ),
+        const SizedBox(height: 12),
+        _PlanLegend(theme: theme, stateColor: _stateColor),
+        const SizedBox(height: 18),
         if (data.zones.isEmpty)
           _EmptyPanel(
             theme: theme,
@@ -1769,18 +1782,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
             ),
             const SizedBox(height: 18),
           ],
-        if (selectedSpace != null)
-          _SpaceInspector(
-            space: selectedSpace,
-            assignment: selectedAssignment,
-            theme: theme,
-            stateLabel: _stateLabel(states[selectedSpace.id]!),
-            stateColor: _stateColor(states[selectedSpace.id]!, theme),
-            vehicle: selectedVehicle,
-            onEditSpace: () => _editParkingSpace(selectedSpace!, data),
-          ),
-        const SizedBox(height: 12),
-        _PlanLegend(theme: theme, stateColor: _stateColor),
+
       ],
     );
   }
