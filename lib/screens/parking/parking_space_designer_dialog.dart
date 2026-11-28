@@ -465,7 +465,11 @@ class _ParkingSpaceDesignerDialogState
 
   void _onTapUp(TapUpDetails details) {
     final size = _canvasSize;
-    if (size == null || _mode == _DesignerMode.addRectangle) return;
+    if (size == null ||
+        _mode == _DesignerMode.addRectangle ||
+        _mode == _DesignerMode.hand) {
+      return;
+    }
     final hit = _hitSpace(_toWorld(details.localPosition, size));
     setState(() {
       _selectedSpaceId = hit?.id;
@@ -619,12 +623,13 @@ class _ParkingSpaceDesignerDialogState
     final size = _canvasSize;
     final start = _dragStartWorld;
     if (size == null || start == null) return;
+    if (_dragKind == _DragKind.pan) {
+      setState(() => _panOffset += details.delta);
+      return;
+    }
     final current = _toWorld(details.localPosition, size);
     setState(() {
       switch (_dragKind) {
-        case _DragKind.pan:
-          _panOffset += details.delta;
-          break;
         case _DragKind.create:
           _draftEnd = current;
           break;
@@ -656,6 +661,8 @@ class _ParkingSpaceDesignerDialogState
           }
           break;
         case _DragKind.none:
+          break;
+        case _DragKind.pan:
           break;
       }
     });
