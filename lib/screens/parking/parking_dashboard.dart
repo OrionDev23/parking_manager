@@ -1740,7 +1740,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
               const SizedBox(width: 8),
               Button(
                 onPressed: () => _editParkingDetails(data),
-                child: const Text('Modifier le site'),
+                child: const Text('Modifier site / parking'),
               ),
             ],
           )
@@ -1759,7 +1759,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
               ),
               Button(
                 onPressed: () => _editParkingDetails(data),
-                child: const Text('Modifier le site'),
+                child: const Text('Modifier site / parking'),
               ),
             ],
           ),
@@ -1858,41 +1858,61 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         _ParkingAccessHistory(events: data.accessEvents, theme: theme),
         const SizedBox(height: 22),
         if (data.layouts.isNotEmpty) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Plan du parking — échelle métrique',
-                  style: TextStyle(
-                    color: theme.textColor,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final heading = Text(
+                'Plan du parking — échelle métrique',
+                style: TextStyle(
+                  color: theme.textColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              );
+              final actions = Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  Button(
+                    onPressed: kIsWeb ? null : () => _editParkingLayout(data),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(FluentIcons.settings, size: 13),
+                        SizedBox(width: 7),
+                        Text('Modifier le plan'),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              Button(
-                onPressed: kIsWeb ? null : () => _editParkingLayout(data),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
+                  Button(
+                    onPressed: kIsWeb ? null : () => _editVectorPlan(data, theme),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(FluentIcons.edit, size: 13),
+                        SizedBox(width: 7),
+                        Text('Dessiner / annoter'),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+              if (constraints.maxWidth < 720) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(FluentIcons.settings, size: 13),
-                    SizedBox(width: 7),
-                    Text('Modifier le plan'),
+                    heading,
+                    const SizedBox(height: 8),
+                    actions,
                   ],
-                ),
-              ),
-              Button(
-                onPressed: kIsWeb ? null : () => _editVectorPlan(data, theme),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(FluentIcons.edit, size: 13),
-                    SizedBox(width: 7),
-                    Text('Dessiner / annoter'),
-                  ],
-                ),
-              ),
-            ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: heading),
+                  actions,
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           _ParkingPlanPreview(
