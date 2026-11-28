@@ -1315,7 +1315,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
     if (elapsed.isNegative) return 'Démarrage à venir';
     if (elapsed.inDays > 0) {
       final remainingHours = elapsed.inHours.remainder(24);
-      return '${elapsed.inDays} j ${remainingHours} h';
+      return '${elapsed.inDays} j $remainingHours h';
     }
     if (elapsed.inHours > 0) {
       return '${elapsed.inHours} h ${elapsed.inMinutes.remainder(60)} min';
