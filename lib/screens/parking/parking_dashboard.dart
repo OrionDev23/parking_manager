@@ -4110,7 +4110,7 @@ class _EditParkingSpaceDialogState extends State<_EditParkingSpaceDialog> {
       };
 
   String _statusLabel(ParkingSpaceStatus status) => switch (status) {
-        ParkingSpaceStatus.active => 'Disponible',
+        ParkingSpaceStatus.active => 'Opérationnelle',
         ParkingSpaceStatus.inactive => 'Inactive',
         ParkingSpaceStatus.blocked => 'Bloquée',
         ParkingSpaceStatus.maintenance => 'Maintenance',
@@ -4195,7 +4195,7 @@ class _EditParkingSpaceDialogState extends State<_EditParkingSpaceDialog> {
                 onChanged: (value) => setState(() => _type = value ?? _type),
               ),
               const SizedBox(height: 10),
-              Text('Disponibilité de la place'),
+              Text('Statut de la place'),
               const SizedBox(height: 4),
               ComboBox<ParkingSpaceStatus>(
                 value: _status,
