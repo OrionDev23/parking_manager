@@ -857,14 +857,42 @@ class _ParkingSpaceDesignerDialogState
           onPressed: _mode == _DesignerMode.select
               ? null
               : () => setState(() => _mode = _DesignerMode.select),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(FluentIcons.edit, size: 14),
-              SizedBox(width: 6),
-              Text('Sélectionner / déplacer'),
-            ],
-          ),
+          child: const Text('Sélectionner'),
+        ),
+        Button(
+          onPressed: _mode == _DesignerMode.hand
+              ? null
+              : () => setState(() => _mode = _DesignerMode.hand),
+          child: const Text('Déplacer le plan'),
+        ),
+        Button(
+          onPressed: _zoom <= 0.5
+              ? null
+              : () => setState(
+                    () => _zoom = (_zoom / 1.25).clamp(0.5, 8).toDouble(),
+                  ),
+          child: const Text('−'),
+        ),
+        Text(
+          (_zoom * 100).round().toString() + ' %',
+          style: TextStyle(color: widget.mutedColor, fontSize: 11),
+        ),
+        Button(
+          onPressed: _zoom >= 8
+              ? null
+              : () => setState(
+                    () => _zoom = (_zoom * 1.25).clamp(0.5, 8).toDouble(),
+                  ),
+          child: const Text('+'),
+        ),
+        Button(
+          onPressed: _zoom == 1 && _panOffset == ui.Offset.zero
+              ? null
+              : () => setState(() {
+                    _zoom = 1;
+                    _panOffset = ui.Offset.zero;
+                  }),
+          child: const Text('Recentrer'),
         ),
         FilledButton(
           onPressed: widget.zones.isEmpty
