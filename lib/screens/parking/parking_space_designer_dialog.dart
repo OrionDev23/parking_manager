@@ -7,8 +7,8 @@ import 'package:fluent_ui/fluent_ui.dart';
 import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 
-enum _DesignerMode { select, addRectangle }
-enum _DragKind { none, move, resize, vertex, create }
+enum _DesignerMode { select, addRectangle, hand }
+enum _DragKind { none, move, resize, vertex, create, pan }
 
 class ParkingSpaceDesignerDialog extends StatefulWidget {
   final ParkingLayout layout;
@@ -60,6 +60,8 @@ class _ParkingSpaceDesignerDialogState
   ui.Size? _canvasSize;
   ui.Image? _backgroundImage;
   int _decodeGeneration = 0;
+  double _zoom = 1;
+  ui.Offset _panOffset = ui.Offset.zero;
   String? _error;
   String? _notice;
 
