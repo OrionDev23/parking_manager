@@ -137,16 +137,18 @@ class _ParkingSpaceDesignerDialogState
 
   double _scaleFor(ui.Size size) {
     if (size.width <= 48 || size.height <= 48) return 0;
-    return math.min(
+    return (math.min(
       (size.width - 48) / widget.layout.widthM,
       (size.height - 48) / widget.layout.heightM,
-    ).toDouble();
+    ) * _zoom).toDouble();
   }
 
   ui.Offset _toScreen(ParkingPoint point, ui.Size size) {
     final scale = _scaleFor(size);
-    final originX = (size.width - widget.layout.widthM * scale) / 2;
-    final originY = (size.height - widget.layout.heightM * scale) / 2;
+    final originX =
+        (size.width - widget.layout.widthM * scale) / 2 + _panOffset.dx;
+    final originY =
+        (size.height - widget.layout.heightM * scale) / 2 + _panOffset.dy;
     return ui.Offset(
       originX + point.x * scale,
       originY + (widget.layout.heightM - point.y) * scale,
@@ -155,8 +157,10 @@ class _ParkingSpaceDesignerDialogState
 
   ParkingPoint _toWorld(ui.Offset point, ui.Size size) {
     final scale = _scaleFor(size);
-    final originX = (size.width - widget.layout.widthM * scale) / 2;
-    final originY = (size.height - widget.layout.heightM * scale) / 2;
+    final originX =
+        (size.width - widget.layout.widthM * scale) / 2 + _panOffset.dx;
+    final originY =
+        (size.height - widget.layout.heightM * scale) / 2 + _panOffset.dy;
     return ParkingPoint(
       x: (point.dx - originX) / scale,
       y: widget.layout.heightM - (point.dy - originY) / scale,
@@ -484,6 +488,10 @@ class _ParkingSpaceDesignerDialogState
       _draftEnd = null;
       _dragOriginal = null;
       _activeVertexIndex = null;
+      if (_mode == _DesignerMode.hand) {
+        _dragKind = _DragKind.pan;
+        return;
+      }
       if (_mode == _DesignerMode.addRectangle) {
         if (_activeZone == null) {
           _error = 'Crée une zone avant d’ajouter des places.';
@@ -614,6 +622,9 @@ class _ParkingSpaceDesignerDialogState
     final current = _toWorld(details.localPosition, size);
     setState(() {
       switch (_dragKind) {
+        case _DragKind.pan:
+          _panOffset += details.delta;
+          break;
         case _DragKind.create:
           _draftEnd = current;
           break;
@@ -645,6 +656,8 @@ class _ParkingSpaceDesignerDialogState
           }
           break;
         case _DragKind.none:
+          break;
+        case _DragKind.pan:
           break;
       }
     });
