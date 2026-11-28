@@ -367,6 +367,29 @@ class _ParkingSpaceDesignerDialogState
       return true;
     }
 
+    bool hasEdgeInteriorInside(
+      List<ParkingPoint> source,
+      List<ParkingPoint> target,
+    ) {
+      const samples = [0.25, 0.5, 0.75];
+      for (var i = 0; i < source.length; i++) {
+        final start = source[i];
+        final end = source[(i + 1) % source.length];
+        for (final t in samples) {
+          final sample = ParkingPoint(
+            x: start.x + (end.x - start.x) * t,
+            y: start.y + (end.y - start.y) * t,
+          );
+          if (_pointStrictlyInside(sample, target)) return true;
+        }
+      }
+      return false;
+    }
+
+    if (hasEdgeInteriorInside(a, b) || hasEdgeInteriorInside(b, a)) {
+      return true;
+    }
+
     // Identical outlines have no strictly interior vertices or proper
     // crossings; compare their area when every vertex lies on the other ring.
     const areaEpsilon = 1e-7;
