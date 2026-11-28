@@ -970,6 +970,183 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
     ];
   }
 
+  bool _segmentWithinPolygon(
+    ParkingPoint start,
+    ParkingPoint end,
+    ParkingPolygon polygon,
+  ) {
+    const epsilon = 1e-8;
+    if (!_pointInsidePolygon(start, polygon) ||
+        !_pointInsidePolygon(end, polygon)) {
+      return false;
+    }
+
+    final dx = end.x - start.x;
+    final dy = end.y - start.y;
+    final lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared <= epsilon * epsilon) return true;
+
+    final cuts = <double>[0, 1];
+    final points = polygon.points;
+    for (var i = 0; i < points.length; i++) {
+      final edgeStart = points[i];
+      final edgeEnd = points[(i + 1) % points.length];
+      final edgeX = edgeEnd.x - edgeStart.x;
+      final edgeY = edgeEnd.y - edgeStart.y;
+      final offsetX = edgeStart.x - start.x;
+      final offsetY = edgeStart.y - start.y;
+      final denominator = dx * edgeY - dy * edgeX;
+
+      if (denominator.abs() <= epsilon) {
+        final collinear = offsetX * dy - offsetY * dx;
+        if (collinear.abs() > epsilon) continue;
+        final firstT = (offsetX * dx + offsetY * dy) / lengthSquared;
+        final secondOffsetX = edgeEnd.x - start.x;
+        final secondOffsetY = edgeEnd.y - start.y;
+        final secondT =
+            (secondOffsetX * dx + secondOffsetY * dy) / lengthSquared;
+        if (firstT > epsilon && firstT < 1 - epsilon) cuts.add(firstT);
+        if (secondT > epsilon && secondT < 1 - epsilon) cuts.add(secondT);
+        continue;
+      }
+
+      final t = (offsetX * edgeY - offsetY * edgeX) / denominator;
+      final u = (offsetX * dy - offsetY * dx) / denominator;
+      if (t >= -epsilon &&
+          t <= 1 + epsilon &&
+          u >= -epsilon &&
+          u <= 1 + epsilon) {
+        cuts.add(t.clamp(0.0, 1.0).toDouble());
+      }
+    }
+
+    cuts.sort();
+    for (var i = 0; i < cuts.length - 1; i++) {
+      final lower = cuts[i];
+      final upper = cuts[i + 1];
+      if (upper - lower <= epsilon) continue;
+      final t = (lower + upper) / 2;
+      final probe = ParkingPoint(
+        x: start.x + dx * t,
+        y: start.y + dy * t,
+      );
+      if (!_pointInsidePolygon(probe, polygon)) return false;
+    }
+    return true;
+  }
+
+  Future<void> _editParkingLayout(_ParkingSnapshot data) async {
+    final services = _services;
+    if (services == null || data.layouts.isEmpty) return;
+    final layout = data.layouts.first;
+
+    final input = await showDialog<_ParkingLayoutEditInput>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _EditParkingLayoutDialog(layout: layout),
+    );
+    if (input == null || !mounted) return;
+
+    try {
+      const epsilon = 1e-6;
+      final shrinksPlan = input.widthM < layout.widthM - epsilon ||
+          input.heightM < layout.heightM - epsilon;
+      if (shrinksPlan && layout.backgroundFileId != null) {
+        throw StateError(
+          'Le plan contient un fond importé calibré. Pour éviter de le recadrer ou de le désaligner, agrandis le plan plutôt que de le réduire.',
+        );
+      }
+
+      final document = ParkingCanvasDocument.fromJsonString(layout.layersJson);
+      document.validate(widthM: input.widthM, heightM: input.heightM);
+
+      for (final zone in data.zones) {
+        final boundary = zone.boundary;
+        if (boundary != null &&
+            boundary.points.any((point) =>
+                point.x < -epsilon ||
+                point.y < -epsilon ||
+                point.x > input.widthM + epsilon ||
+                point.y > input.heightM + epsilon)) {
+          throw StateError(
+            'La nouvelle emprise couperait la zone ${zone.code}.',
+          );
+        }
+      }
+
+      for (final space in data.spaces) {
+        final footprint = _spaceFootprint(space);
+        if (footprint.any((point) =>
+            point.x < -epsilon ||
+            point.y < -epsilon ||
+            point.x > input.widthM + epsilon ||
+            point.y > input.heightM + epsilon)) {
+          throw StateError(
+            'La nouvelle emprise couperait la place ${space.code}.',
+          );
+        }
+        final zone = data.zones.firstWhere(
+          (item) => item.id == space.parkingZoneId,
+        );
+        final boundary = zone.boundary;
+        if (boundary != null) {
+          for (var i = 0; i < footprint.length; i++) {
+            if (!_segmentWithinPolygon(
+              footprint[i],
+              footprint[(i + 1) % footprint.length],
+              boundary,
+            )) {
+              throw StateError(
+                'La place ${space.code} n’est pas entièrement contenue dans la zone ${zone.code}.',
+              );
+            }
+          }
+        }
+      }
+
+      final now = DateTime.now().toUtc();
+      final updated = ParkingLayout(
+        id: layout.id,
+        companyId: layout.companyId,
+        parkingLotId: layout.parkingLotId,
+        name: input.name,
+        version: layout.version,
+        status: layout.status,
+        widthM: input.widthM,
+        heightM: input.heightM,
+        gridStepM: input.gridStepM,
+        backgroundFileId: layout.backgroundFileId,
+        backgroundTransform: layout.backgroundTransform,
+        layersJson: layout.layersJson,
+        createdAt: layout.createdAt,
+        updatedAt: now.isBefore(layout.createdAt) ? layout.createdAt : now,
+      );
+      updated.validate();
+      await services.local.upsertLayout(updated);
+      if (!mounted) return;
+      _refresh(parkingLotId: layout.parkingLotId);
+      displayInfoBar(
+        context,
+        builder: (context, close) => const InfoBar(
+          title: Text('Plan modifié'),
+          content: Text('Les paramètres du plan ont été enregistrés localement.'),
+          severity: InfoBarSeverity.success,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      displayInfoBar(
+        context,
+        builder: (context, close) => InfoBar(
+          title: const Text('Modification du plan impossible'),
+          content: Text(error.toString()),
+          severity: InfoBarSeverity.error,
+        ),
+        duration: const Duration(seconds: 7),
+      );
+    }
+  }
+
   Future<void> _editParkingSpace(
     ParkingSpace space,
     _ParkingSnapshot data,
@@ -1026,9 +1203,16 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
           point.y > layout.heightM + 0.000001)) {
         throw StateError('La géométrie de la place dépasse les limites du plan.');
       }
-      if (zone.boundary != null &&
-          footprint.any((point) => !_pointInsidePolygon(point, zone.boundary!))) {
-        throw StateError('La place doit rester entièrement dans sa zone.');
+      if (zone.boundary != null) {
+        for (var i = 0; i < footprint.length; i++) {
+          if (!_segmentWithinPolygon(
+            footprint[i],
+            footprint[(i + 1) % footprint.length],
+            zone.boundary!,
+          )) {
+            throw StateError('La place doit rester entièrement dans sa zone.');
+          }
+        }
       }
 
       await services.local.upsertSpace(candidate);
@@ -1684,6 +1868,17 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
                   ),
+                ),
+              ),
+              Button(
+                onPressed: kIsWeb ? null : () => _editParkingLayout(data),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(FluentIcons.settings, size: 13),
+                    SizedBox(width: 7),
+                    Text('Modifier le plan'),
+                  ],
                 ),
               ),
               Button(
@@ -3460,6 +3655,172 @@ class _CreateParkingDialogState extends State<_CreateParkingDialog> {
     );
   }
 }
+
+class _ParkingLayoutEditInput {
+  final String name;
+  final double widthM;
+  final double heightM;
+  final double gridStepM;
+
+  const _ParkingLayoutEditInput({
+    required this.name,
+    required this.widthM,
+    required this.heightM,
+    required this.gridStepM,
+  });
+}
+
+class _EditParkingLayoutDialog extends StatefulWidget {
+  final ParkingLayout layout;
+
+  const _EditParkingLayoutDialog({required this.layout});
+
+  @override
+  State<_EditParkingLayoutDialog> createState() =>
+      _EditParkingLayoutDialogState();
+}
+
+class _EditParkingLayoutDialogState extends State<_EditParkingLayoutDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _width;
+  late final TextEditingController _height;
+  late final TextEditingController _gridStep;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.layout.name);
+    _width = TextEditingController(text: widget.layout.widthM.toStringAsFixed(2));
+    _height = TextEditingController(text: widget.layout.heightM.toStringAsFixed(2));
+    _gridStep =
+        TextEditingController(text: widget.layout.gridStepM.toStringAsFixed(2));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _width.dispose();
+    _height.dispose();
+    _gridStep.dispose();
+    super.dispose();
+  }
+
+  double? _number(TextEditingController controller) =>
+      double.tryParse(controller.text.trim().replaceAll(',', '.'));
+
+  Widget _field(
+    String label,
+    TextEditingController controller, {
+    bool numeric = false,
+  }) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label),
+          const SizedBox(height: 4),
+          TextBox(
+            controller: controller,
+            keyboardType: numeric
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.text,
+          ),
+        ],
+      );
+
+  void _submit() {
+    final name = _name.text.trim();
+    final width = _number(_width);
+    final height = _number(_height);
+    final gridStep = _number(_gridStep);
+    if (name.isEmpty || name.length > 120) {
+      setState(() => _error = 'Le nom du plan doit contenir entre 1 et 120 caractères.');
+      return;
+    }
+    if (width == null ||
+        height == null ||
+        gridStep == null ||
+        !width.isFinite ||
+        !height.isFinite ||
+        !gridStep.isFinite ||
+        width < 1 ||
+        height < 1 ||
+        width > 10000 ||
+        height > 10000 ||
+        gridStep < 0.01 ||
+        gridStep > 100) {
+      setState(() => _error = 'Dimensions ou pas de grille invalides.');
+      return;
+    }
+
+    Navigator.of(context).pop(
+      _ParkingLayoutEditInput(
+        name: name,
+        widthM: width,
+        heightM: height,
+        gridStepM: gridStep,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    return ContentDialog(
+      title: const Text('Modifier le plan existant'),
+      content: SizedBox(
+        width: screenWidth < 600 ? screenWidth * .84 : 440,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _field('Nom du plan', _name),
+              const SizedBox(height: 10),
+              const Text(
+                'Dimensions du plan — mètres',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(child: _field('Largeur', _width, numeric: true)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _field('Hauteur', _height, numeric: true)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _field('Pas de grille', _gridStep, numeric: true),
+              const SizedBox(height: 4),
+              const Text(
+                'Les dimensions ne peuvent pas couper les places, zones ou objets dessinés. Un plan avec fond importé calibré ne peut pas être réduit ici.',
+                style: TextStyle(fontSize: 11),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                InfoBar(
+                  title: Text(_error!),
+                  severity: InfoBarSeverity.error,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        Button(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
+}
+
 
 class _ParkingDetailsInput {
   final String siteName;
