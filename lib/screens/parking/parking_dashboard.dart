@@ -49,6 +49,7 @@ class _ParkingSnapshot {
   final List<ParkingZone> zones;
   final List<ParkingSpace> spaces;
   final List<VehicleParkingAssignment> assignments;
+  final Map<String, Vehicle> vehicles;
   final List<ParkingAccessEvent> accessEvents;
   final Uint8List? backgroundBytes;
   final int? backgroundPixelWidth;
@@ -62,6 +63,7 @@ class _ParkingSnapshot {
     required this.zones,
     required this.spaces,
     required this.assignments,
+    required this.vehicles,
     required this.accessEvents,
     this.backgroundBytes,
     this.backgroundPixelWidth,
@@ -149,6 +151,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         zones: const [],
         spaces: const [],
         assignments: const [],
+        vehicles: const {},
         accessEvents: const [],
       );
     }
@@ -173,6 +176,21 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
     final assignments = await services.local.getAssignments(
       parkingLotId: selected.id,
     );
+    final vehicleSource = SqliteVehicleSource(
+      services.localDatabase,
+      companyId: services.companyId,
+    );
+    final activeVehicleIds = assignments
+        .where((assignment) => assignment.isEffectiveAt(DateTime.now().toUtc()))
+        .map((assignment) => assignment.vehicleId)
+        .toSet();
+    final loadedVehicles = await Future.wait(
+      activeVehicleIds.map(vehicleSource.getVehicle),
+    );
+    final vehicles = <String, Vehicle>{
+      for (final vehicle in loadedVehicles)
+        if (vehicle != null) vehicle.id: vehicle,
+    };
     final accessEvents = await services.local.getAccessEvents(
       parkingLotId: selected.id,
       limit: 20,
@@ -203,6 +221,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
       zones: zones,
       spaces: spaces,
       assignments: assignments,
+      vehicles: vehicles,
       accessEvents: accessEvents,
       backgroundBytes: backgroundBytes,
       backgroundPixelWidth: backgroundMedia?.pixelWidth,
@@ -763,7 +782,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
       case _SpaceDisplayState.free:
         return const Color(0xFF24B47E);
       case _SpaceDisplayState.occupied:
-        return theme.color;
+        return const Color(0xFFE14B5A);
       case _SpaceDisplayState.reserved:
         return const Color(0xFFE3A33D);
       case _SpaceDisplayState.blocked:
@@ -1240,6 +1259,17 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         }
       }
     }
+    final selectedVehicle = selectedAssignment == null
+        ? null
+        : data.vehicles[selectedAssignment.vehicleId];
+    final vehicleRegistrations = <String, String>{
+      for (final assignment in data.assignments)
+        if (assignment.type != ParkingAssignmentType.reserved &&
+            assignment.isEffectiveAt(now) &&
+            data.vehicles[assignment.vehicleId]?.registration != null)
+          assignment.parkingSpaceId:
+              data.vehicles[assignment.vehicleId]!.registration,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1420,6 +1450,10 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
             backgroundBytes: data.backgroundBytes,
             backgroundPixelWidth: data.backgroundPixelWidth,
             backgroundPixelHeight: data.backgroundPixelHeight,
+            vehicleRegistrations: vehicleRegistrations,
+            onSpaceSelected: (spaceId) {
+              setState(() => _selectedSpaceId = spaceId);
+            },
           ),
           const SizedBox(height: 22),
         ],
@@ -1478,6 +1512,8 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
             theme: theme,
             stateLabel: _stateLabel(states[selectedSpace.id]!),
             stateColor: _stateColor(states[selectedSpace.id]!, theme),
+            vehicle: selectedVehicle,
+            onEditSpace: () => _editParkingSpace(selectedSpace!, data),
           ),
         const SizedBox(height: 12),
         _PlanLegend(theme: theme, stateColor: _stateColor),
@@ -1768,6 +1804,8 @@ class _ParkingPlanPreview extends StatefulWidget {
   final Uint8List? backgroundBytes;
   final int? backgroundPixelWidth;
   final int? backgroundPixelHeight;
+  final Map<String, String> vehicleRegistrations;
+  final ValueChanged<String> onSpaceSelected;
 
   const _ParkingPlanPreview({
     required this.layout,
@@ -1783,6 +1821,8 @@ class _ParkingPlanPreview extends StatefulWidget {
     required this.backgroundBytes,
     required this.backgroundPixelWidth,
     required this.backgroundPixelHeight,
+    required this.vehicleRegistrations,
+    required this.onSpaceSelected,
   });
 
   @override
@@ -1865,6 +1905,77 @@ class _ParkingPlanPreviewState extends State<_ParkingPlanPreview> {
     super.dispose();
   }
 
+  List<ParkingPoint> _spacePoints(ParkingSpace space) {
+    if (space.polygon != null) return space.polygon!.points;
+    final geometry = space.rectangle;
+    if (geometry == null) return const [];
+    final angle = geometry.rotationDegrees * math.pi / 180;
+    final cosine = math.cos(angle);
+    final sine = math.sin(angle);
+    return [
+      for (final corner in const [
+        ParkingPoint(x: -1, y: -1),
+        ParkingPoint(x: 1, y: -1),
+        ParkingPoint(x: 1, y: 1),
+        ParkingPoint(x: -1, y: 1),
+      ])
+        ParkingPoint(
+          x: geometry.centerX +
+              corner.x * geometry.width / 2 * cosine -
+              corner.y * geometry.length / 2 * sine,
+          y: geometry.centerY +
+              corner.x * geometry.width / 2 * sine +
+              corner.y * geometry.length / 2 * cosine,
+        ),
+    ];
+  }
+
+  bool _containsPoint(ParkingPoint point, List<ParkingPoint> polygon) {
+    const epsilon = 1e-8;
+    var inside = false;
+    for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      final a = polygon[j];
+      final b = polygon[i];
+      final cross = (b.x - a.x) * (point.y - a.y) -
+          (b.y - a.y) * (point.x - a.x);
+      if (cross.abs() <= epsilon &&
+          point.x >= math.min(a.x, b.x) - epsilon &&
+          point.x <= math.max(a.x, b.x) + epsilon &&
+          point.y >= math.min(a.y, b.y) - epsilon &&
+          point.y <= math.max(a.y, b.y) + epsilon) {
+        return true;
+      }
+      if ((a.y > point.y) != (b.y > point.y)) {
+        final intersectionX =
+            (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
+        if (point.x < intersectionX) inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  void _handlePlanTap(TapUpDetails details, ui.Size size) {
+    if (size.width <= 36 || size.height <= 36) return;
+    final scale = math.min(
+      (size.width - 36) / widget.layout.widthM,
+      (size.height - 36) / widget.layout.heightM,
+    ).toDouble();
+    if (!scale.isFinite || scale <= 0) return;
+    final originX = (size.width - widget.layout.widthM * scale) / 2;
+    final originY = (size.height - widget.layout.heightM * scale) / 2;
+    final world = ParkingPoint(
+      x: (details.localPosition.dx - originX) / scale,
+      y: widget.layout.heightM -
+          (details.localPosition.dy - originY) / scale,
+    );
+    for (final space in widget.spaces.reversed) {
+      if (_containsPoint(world, _spacePoints(space))) {
+        widget.onSpaceSelected(space.id);
+        return;
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -1884,8 +1995,17 @@ class _ParkingPlanPreviewState extends State<_ParkingPlanPreview> {
           child: SizedBox(
             width: width,
             height: height,
-            child: CustomPaint(
-              painter: _ParkingPlanPainter(
+            child: LayoutBuilder(
+              builder: (context, canvasConstraints) {
+                final canvasSize = ui.Size(
+                  canvasConstraints.maxWidth,
+                  canvasConstraints.maxHeight,
+                );
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) => _handlePlanTap(details, canvasSize),
+                  child: CustomPaint(
+                    painter: _ParkingPlanPainter(
                 layout: widget.layout,
                 canvasDocument:
                     ParkingCanvasDocument.fromJsonString(widget.layout.layersJson),
@@ -1901,7 +2021,11 @@ class _ParkingPlanPreviewState extends State<_ParkingPlanPreview> {
                 backgroundImage: _backgroundImage,
                 backgroundPixelWidth: widget.backgroundPixelWidth,
                 backgroundPixelHeight: widget.backgroundPixelHeight,
+                vehicleRegistrations: widget.vehicleRegistrations,
               ),
+                  ),
+                );
+              },
             ),
           ),
         );
@@ -1925,6 +2049,7 @@ class _ParkingPlanPainter extends CustomPainter {
   final ui.Image? backgroundImage;
   final int? backgroundPixelWidth;
   final int? backgroundPixelHeight;
+  final Map<String, String> vehicleRegistrations;
 
   _ParkingPlanPainter({
     required this.layout,
@@ -1941,6 +2066,7 @@ class _ParkingPlanPainter extends CustomPainter {
     required this.backgroundImage,
     required this.backgroundPixelWidth,
     required this.backgroundPixelHeight,
+    required this.vehicleRegistrations,
   });
 
   Color _canvasTokenColor(String? token) {
@@ -1971,7 +2097,7 @@ class _ParkingPlanPainter extends CustomPainter {
       case _SpaceDisplayState.free:
         return const Color(0xFF24B47E);
       case _SpaceDisplayState.occupied:
-        return primaryColor;
+        return const Color(0xFFE14B5A);
       case _SpaceDisplayState.reserved:
         return const Color(0xFFE3A33D);
       case _SpaceDisplayState.blocked:
@@ -2192,23 +2318,49 @@ class _ParkingPlanPainter extends CustomPainter {
         originY: originY,
         scale: scale,
       );
-      final color = _spaceColor(
-        states[space.id] ?? _SpaceDisplayState.blocked,
-      );
+      final state = states[space.id] ?? _SpaceDisplayState.blocked;
+      final color = _spaceColor(state);
       final selected = space.id == selectedSpaceId;
+      final occupied = state == _SpaceDisplayState.occupied;
+      final fillOpacity = occupied
+          ? (selected ? .38 : .25)
+          : (selected ? .30 : .16);
 
       canvas.drawPath(
         path,
         ui.Paint()
-          ..color = color.withValues(alpha: selected ? .30 : .16)
+          ..color = color.withValues(alpha: fillOpacity)
           ..style = ui.PaintingStyle.fill,
       );
+      if (occupied) {
+        final bounds = path.getBounds();
+        canvas.save();
+        canvas.clipPath(path);
+        final hatchPaint = ui.Paint()
+          ..color = const Color(0xFF8D1F31).withValues(alpha: .82)
+          ..strokeWidth = 1.6
+          ..style = ui.PaintingStyle.stroke;
+        for (var x = bounds.left - bounds.height;
+            x < bounds.right;
+            x += 9) {
+          canvas.drawLine(
+            ui.Offset(x, bounds.bottom),
+            ui.Offset(x + bounds.height, bounds.top),
+            hatchPaint,
+          );
+        }
+        canvas.restore();
+      }
       canvas.drawPath(
         path,
         ui.Paint()
-          ..color = selected ? primaryColor : color
+          ..color = occupied
+              ? const Color(0xFF9E2435)
+              : selected
+                  ? primaryColor
+                  : color
           ..style = ui.PaintingStyle.stroke
-          ..strokeWidth = selected ? 2.2 : 1.1,
+          ..strokeWidth = selected ? 2.6 : (occupied ? 1.8 : 1.1),
       );
 
       var minX = double.infinity;
@@ -2248,13 +2400,40 @@ class _ParkingPlanPainter extends CustomPainter {
         ellipsis: '…',
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: boundsWidth - 6);
+      final center = ui.Offset(
+        centerX / points.length,
+        centerY / points.length,
+      );
       label.paint(
         canvas,
         ui.Offset(
-          centerX / points.length - label.width / 2,
-          centerY / points.length - label.height / 2,
+          center.dx - label.width / 2,
+          center.dy - label.height / 2,
         ),
       );
+      if (occupied && boundsHeight >= 30 && boundsWidth >= 42) {
+        final registration = vehicleRegistrations[space.id] ?? 'OCCUPÉE';
+        final platePainter = TextPainter(
+          text: TextSpan(
+            text: registration,
+            style: const TextStyle(
+              color: Color(0xFFFFFFFF),
+              fontSize: 8,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          maxLines: 1,
+          ellipsis: '…',
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: boundsWidth - 8);
+        platePainter.paint(
+          canvas,
+          ui.Offset(
+            center.dx - platePainter.width / 2,
+            center.dy + label.height / 2 - 1,
+          ),
+        );
+      }
     }
 
     for (final layer in canvasDocument.layers) {
@@ -3230,16 +3409,20 @@ class _SpaceTile extends StatelessWidget {
 class _SpaceInspector extends StatelessWidget {
   final ParkingSpace space;
   final VehicleParkingAssignment? assignment;
+  final Vehicle? vehicle;
   final AppTheme theme;
   final String stateLabel;
   final Color stateColor;
+  final VoidCallback onEditSpace;
 
   const _SpaceInspector({
     required this.space,
     required this.assignment,
+    required this.vehicle,
     required this.theme,
     required this.stateLabel,
     required this.stateColor,
+    required this.onEditSpace,
   });
 
   @override
@@ -3271,6 +3454,18 @@ class _SpaceInspector extends StatelessWidget {
                   ),
                 ),
               ),
+              Button(
+                onPressed: onEditSpace,
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(FluentIcons.edit, size: 12),
+                    SizedBox(width: 5),
+                    Text('Modifier'),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 9,
@@ -3304,11 +3499,65 @@ class _SpaceInspector extends StatelessWidget {
           _InspectorLine(label: 'Type', value: space.type.name, theme: theme),
           _InspectorLine(label: 'Rangée', value: space.rowCode ?? '—', theme: theme),
           _InspectorLine(label: 'Dimensions', value: dimensions, theme: theme),
-          _InspectorLine(
-            label: 'Véhicule',
-            value: assignment?.vehicleId ?? 'Aucun',
-            theme: theme,
-          ),
+          if (assignment == null)
+            _InspectorLine(
+              label: 'Véhicule',
+              value: 'Aucun',
+              theme: theme,
+            )
+          else if (vehicle == null)
+            _InspectorLine(
+              label: 'Véhicule',
+              value: 'Fiche introuvable (${assignment!.vehicleId})',
+              theme: theme,
+            )
+          else ...[
+            _InspectorLine(
+              label: 'Immatriculation',
+              value: vehicle!.registration,
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'Marque',
+              value: vehicle!.brand ?? '—',
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'Modèle / type',
+              value: [
+                vehicle!.type,
+                vehicle!.trim,
+              ].whereType<String>().where((value) => value.trim().isNotEmpty).join(' / '),
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'Année',
+              value: vehicle!.modelYear?.toString() ?? '—',
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'Couleur',
+              value: vehicle!.color ?? '—',
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'N° de flotte',
+              value: vehicle!.fleetNumber ?? '—',
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'Kilométrage',
+              value: vehicle!.currentMileage == null
+                  ? '—'
+                  : '${vehicle!.currentMileage} km',
+              theme: theme,
+            ),
+            _InspectorLine(
+              label: 'Conducteur',
+              value: vehicle!.driverRegistration ?? '—',
+              theme: theme,
+            ),
+          ],
           if (assignment != null)
             _InspectorLine(
               label: 'Depuis',
