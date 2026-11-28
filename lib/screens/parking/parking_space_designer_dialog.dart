@@ -779,7 +779,9 @@ class _ParkingSpaceDesignerDialogState
           math.pow(snapped.x - last.x, 2) +
               math.pow(snapped.y - last.y, 2),
         );
-        if (distance < gridStep * 0.5) return;
+        final minimumSegmentM =
+            _snapToGrid ? widget.layout.gridStepM * 0.5 : 0.02;
+        if (distance < minimumSegmentM) return;
       }
       setState(() {
         _polygonDraft = [..._polygonDraft, snapped];
@@ -1938,6 +1940,7 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
       oldDelegate.draftStart != draftStart ||
       oldDelegate.draftEnd != draftEnd ||
       oldDelegate.polygonDraft != polygonDraft ||
+      oldDelegate.showGrid != showGrid ||
       oldDelegate.zoom != zoom ||
       oldDelegate.panOffset != panOffset ||
       oldDelegate.backgroundImage != backgroundImage ||
