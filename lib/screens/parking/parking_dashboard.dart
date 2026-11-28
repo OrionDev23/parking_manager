@@ -189,7 +189,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
     );
     final vehicles = <String, Vehicle>{
       for (final vehicle in loadedVehicles)
-        if (vehicle != null) vehicle.id: vehicle,
+        ?vehicle?.id: ?vehicle,
     };
     final accessEvents = await services.local.getAccessEvents(
       parkingLotId: selected.id,
