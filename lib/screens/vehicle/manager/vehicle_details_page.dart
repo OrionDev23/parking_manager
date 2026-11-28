@@ -4,6 +4,7 @@ import 'package:country_code_picker/country_code_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:parc_oto/serializables/conducteur/conducteur.dart';
 import 'package:parc_oto/serializables/vehicle/vehicle.dart';
 import 'package:parc_oto/serializables/vehicle/document_vehicle.dart';
@@ -103,7 +104,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
 
   Future<_VehicleParkingSnapshot> _loadParkingSnapshot() async {
     final services = ParkingServices.active.value;
-    if (services == null) {
+    if (services == null || kIsWeb) {
       return const _VehicleParkingSnapshot(moduleAvailable: false);
     }
 
@@ -1381,6 +1382,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
 
             final assignment = data.assignment;
             if (assignment == null) {
+              final legacyLocation = v.emplacement?.trim();
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1389,11 +1391,11 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
                     'Ce véhicule n’occupe actuellement aucune place enregistrée.',
                     accent,
                   ),
-                  if (v.emplacement.trim().isNotEmpty) ...[
+                  if (legacyLocation != null && legacyLocation.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     _statusValue(
                       'Emplacement historique',
-                      v.emplacement,
+                      legacyLocation,
                       accent,
                     ),
                     const SizedBox(height: 6),
