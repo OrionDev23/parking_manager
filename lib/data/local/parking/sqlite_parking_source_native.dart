@@ -698,74 +698,92 @@ class SqliteParkingSource implements LocalParkingSource {
 
   @override
   Future<void> upsertSpace(ParkingSpace space) async {
-    space.validate();
-    if (space.companyId != companyId) {
-      throw StateError('Space company does not match the active company.');
+    await upsertSpaces([space]);
+  }
+
+  @override
+  Future<void> upsertSpaces(List<ParkingSpace> spaces) async {
+    if (spaces.isEmpty) return;
+    final ids = <String>{};
+    for (final space in spaces) {
+      space.validate();
+      if (space.companyId != companyId) {
+        throw StateError('Space company does not match the active company.');
+      }
+      if (!ids.add(space.id)) {
+        throw ArgumentError('A bulk space update contains a duplicate ID.');
+      }
     }
     _transaction(() {
-      _assertTenantOwnership('parking_spaces', space.id);
-      if (_rowById('parking_zones', space.parkingZoneId) == null) {
-        throw StateError('The selected zone does not exist in this company.');
+      for (final space in spaces) {
+        _upsertSpaceInTransaction(space);
       }
-      if (!space.canReceiveAssignment) {
-        final activeRows = _db.select(
-          '''SELECT id FROM vehicle_parking_assignments
-             WHERE company_id = ? AND parking_space_id = ?
-               AND status = 'active' LIMIT 1''',
-          [companyId, space.id],
-        );
-        if (activeRows.isNotEmpty) {
-          throw StateError(
-            'End or cancel the active assignment before blocking this space.',
-          );
-        }
-      }
-      final json = space.toJson();
-      final geometry = space.rectangle;
-      _db.execute(
-        '''INSERT INTO parking_spaces
-          (id, company_id, parking_zone_id, code, space_type, status,
-           x_m, y_m, width_m, length_m, rotation_deg, shape_type,
-           geometry_json, row_code, sort_order, max_length_mm, max_width_mm,
-           max_height_mm, max_weight_kg, created_at, updated_at, payload)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            parking_zone_id=excluded.parking_zone_id, code=excluded.code,
-            space_type=excluded.space_type, status=excluded.status,
-            x_m=excluded.x_m, y_m=excluded.y_m, width_m=excluded.width_m,
-            length_m=excluded.length_m, rotation_deg=excluded.rotation_deg,
-            shape_type=excluded.shape_type, geometry_json=excluded.geometry_json,
-            row_code=excluded.row_code, sort_order=excluded.sort_order,
-            max_length_mm=excluded.max_length_mm, max_width_mm=excluded.max_width_mm,
-            max_height_mm=excluded.max_height_mm, max_weight_kg=excluded.max_weight_kg,
-            updated_at=excluded.updated_at, payload=excluded.payload
-          WHERE parking_spaces.company_id=excluded.company_id''',
-        [
-          space.id,
-          companyId,
-          space.parkingZoneId,
-          space.code,
-          json['spaceType'],
-          json['status'],
-          geometry?.centerX,
-          geometry?.centerY,
-          geometry?.width,
-          geometry?.length,
-          geometry?.rotationDegrees ?? 0,
-          json['shapeType'],
-          json['geometryJson'],
-          space.rowCode,
-          space.sortOrder,
-          space.maxLengthMm,
-          space.maxWidthMm,
-          space.maxHeightMm,
-          space.maxWeightKg,
-          space.createdAt.toUtc().toIso8601String(),
-          space.updatedAt.toUtc().toIso8601String(),
-          jsonEncode(json),
-        ],
-      );
     });
+  }
+
+  void _upsertSpaceInTransaction(ParkingSpace space) {
+    _assertTenantOwnership('parking_spaces', space.id);
+    if (_rowById('parking_zones', space.parkingZoneId) == null) {
+      throw StateError('The selected zone does not exist in this company.');
+    }
+    if (!space.canReceiveAssignment) {
+      final activeRows = _db.select(
+        '''SELECT id FROM vehicle_parking_assignments
+           WHERE company_id = ? AND parking_space_id = ?
+             AND status = 'active' LIMIT 1''',
+        [companyId, space.id],
+      );
+      if (activeRows.isNotEmpty) {
+        throw StateError(
+          'End or cancel the active assignment before blocking this space.',
+        );
+      }
+    }
+    final json = space.toJson();
+    final geometry = space.rectangle;
+    _db.execute(
+      '''INSERT INTO parking_spaces
+        (id, company_id, parking_zone_id, code, space_type, status,
+         x_m, y_m, width_m, length_m, rotation_deg, shape_type,
+         geometry_json, row_code, sort_order, max_length_mm, max_width_mm,
+         max_height_mm, max_weight_kg, created_at, updated_at, payload)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          parking_zone_id=excluded.parking_zone_id, code=excluded.code,
+          space_type=excluded.space_type, status=excluded.status,
+          x_m=excluded.x_m, y_m=excluded.y_m, width_m=excluded.width_m,
+          length_m=excluded.length_m, rotation_deg=excluded.rotation_deg,
+          shape_type=excluded.shape_type, geometry_json=excluded.geometry_json,
+          row_code=excluded.row_code, sort_order=excluded.sort_order,
+          max_length_mm=excluded.max_length_mm, max_width_mm=excluded.max_width_mm,
+          max_height_mm=excluded.max_height_mm, max_weight_kg=excluded.max_weight_kg,
+          updated_at=excluded.updated_at, payload=excluded.payload
+        WHERE parking_spaces.company_id=excluded.company_id''',
+      [
+        space.id,
+        companyId,
+        space.parkingZoneId,
+        space.code,
+        json['spaceType'],
+        json['status'],
+        geometry?.centerX,
+        geometry?.centerY,
+        geometry?.width,
+        geometry?.length,
+        geometry?.rotationDegrees ?? 0,
+        json['shapeType'],
+        json['geometryJson'],
+        space.rowCode,
+        space.sortOrder,
+        space.maxLengthMm,
+        space.maxWidthMm,
+        space.maxHeightMm,
+        space.maxWeightKg,
+        space.createdAt.toUtc().toIso8601String(),
+        space.updatedAt.toUtc().toIso8601String(),
+        jsonEncode(json),
+      ],
+    );
   }
 
   List<VehicleParkingAssignment> _activeAssignmentsFor({
