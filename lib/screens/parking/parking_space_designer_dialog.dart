@@ -214,37 +214,6 @@ class _ParkingSpaceDesignerDialogState
     return inside;
   }
 
-  bool _segmentsIntersect(
-    ParkingPoint a,
-    ParkingPoint b,
-    ParkingPoint c,
-    ParkingPoint d,
-  ) {
-    const epsilon = 1e-8;
-    double cross(ParkingPoint p, ParkingPoint q, ParkingPoint r) =>
-        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-    bool onSegment(ParkingPoint p, ParkingPoint q, ParkingPoint r) =>
-        r.x >= math.min(p.x, q.x) - epsilon &&
-        r.x <= math.max(p.x, q.x) + epsilon &&
-        r.y >= math.min(p.y, q.y) - epsilon &&
-        r.y <= math.max(p.y, q.y) + epsilon;
-
-    final abC = cross(a, b, c);
-    final abD = cross(a, b, d);
-    final cdA = cross(c, d, a);
-    final cdB = cross(c, d, b);
-    final proper = ((abC > epsilon && abD < -epsilon) ||
-            (abC < -epsilon && abD > epsilon)) &&
-        ((cdA > epsilon && cdB < -epsilon) ||
-            (cdA < -epsilon && cdB > epsilon));
-    if (proper) return true;
-    if (abC.abs() <= epsilon && onSegment(a, b, c)) return true;
-    if (abD.abs() <= epsilon && onSegment(a, b, d)) return true;
-    if (cdA.abs() <= epsilon && onSegment(c, d, a)) return true;
-    if (cdB.abs() <= epsilon && onSegment(c, d, b)) return true;
-    return false;
-  }
-
   bool _segmentInsideZone(
     ParkingPoint start,
     ParkingPoint end,
