@@ -1322,6 +1322,19 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
     return '${elapsed.inMinutes} min';
   }
 
+  String _parkingSourceLabel(ParkingAssignmentSource source) {
+    switch (source) {
+      case ParkingAssignmentSource.manual:
+        return 'Saisie manuelle';
+      case ParkingAssignmentSource.connectScan:
+        return 'Parcoto Connect';
+      case ParkingAssignmentSource.import:
+        return 'Import';
+      case ParkingAssignmentSource.system:
+        return 'Système';
+    }
+  }
+
   Widget _parkingAssignmentPanel(Color accent) {
     return _panel(
       'Stationnement actuel',
@@ -1343,7 +1356,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
                 children: [
                   Text(
                     'Impossible de lire l’affectation de stationnement.',
-                    style: TextStyle(color: Colors.orange[light]),
+                    style: const TextStyle(color: Color(0xFFE3A33D)),
                   ),
                   const SizedBox(height: 8),
                   Button(
@@ -1447,7 +1460,7 @@ class _VehicleDetailsPageState extends State<VehicleDetailsPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Source : ${assignment.source.name == 'connectScan' ? 'Parcoto Connect' : assignment.source.name == 'manual' ? 'Saisie manuelle' : assignment.source.name}',
+                  'Source : ${_parkingSourceLabel(assignment.source)}',
                   style: TextStyle(
                     color: Colors.grey[100],
                     fontSize: 11,
