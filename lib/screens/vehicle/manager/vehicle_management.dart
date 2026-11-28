@@ -300,6 +300,7 @@ class VehicleManagementState extends State<VehicleManagement>
                                           vehicle: activeVehicle,
                                           onEdit: () => _openEditor(activeVehicle),
                                           onBack: _backToFleet,
+                                           onOpenParking: _openParkingSpace,
                                         ),
                                 ),
                               ),
