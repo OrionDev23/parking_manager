@@ -426,6 +426,106 @@ class ParkingCanvasEditorController {
     _commit(_document.copyWith(layers: nextLayers));
   }
 
+  /// Selects objects using CAD-style window semantics.
+  /// A left-to-right window selects fully contained bounds; a
+  /// right-to-left crossing window selects any intersecting bounds.
+  void selectByWindow({
+    required double startX,
+    required double startY,
+    required double endX,
+    required double endY,
+    required bool crossing,
+    bool additive = false,
+  }) {
+    final values = [startX, startY, endX, endY];
+    if (values.any((value) => !value.isFinite)) {
+      throw ArgumentError('Selection window coordinates must be finite.');
+    }
+    final left = startX < endX ? startX : endX;
+    final right = startX > endX ? startX : endX;
+    final bottom = startY < endY ? startY : endY;
+    final top = startY > endY ? startY : endY;
+    final matches = <String>{};
+    for (final layer in _document.layers) {
+      if (!layer.visible || layer.locked) continue;
+      for (final object in layer.objects) {
+        if (!object.visible || object.locked || object.points.isEmpty) {
+          continue;
+        }
+        final bounds = object.bounds;
+        final selected = crossing
+            ? bounds.maxX >= left &&
+                bounds.minX <= right &&
+                bounds.maxY >= bottom &&
+                bounds.minY <= top
+            : bounds.minX >= left &&
+                bounds.maxX <= right &&
+                bounds.minY >= bottom &&
+                bounds.maxY <= top;
+        if (selected) matches.add(object.id);
+      }
+    }
+    selectObjects(matches, additive: additive);
+  }
+
+  /// Creates evenly spaced copies along a metric vector.
+  /// [copies] is the number of additional copies, not including the source.
+  void linearArraySelection({
+    required int copies,
+    required double deltaX,
+    required double deltaY,
+    required String Function(String sourceId, int copyIndex) idFactory,
+  }) {
+    if (copies < 1 || copies > 100) {
+      throw RangeError.range(copies, 1, 100, 'copies');
+    }
+    if (!deltaX.isFinite || !deltaY.isFinite ||
+        (deltaX.abs() < 1e-9 && deltaY.abs() < 1e-9)) {
+      throw ArgumentError('Array displacement must be finite and non-zero.');
+    }
+    final selected = _selectedObjectsInDocument();
+    if (selected.isEmpty) return;
+    final occupiedIds = <String>{
+      for (final layer in _document.layers)
+        for (final object in layer.objects) object.id,
+    };
+    final additionsByLayer = <String, List<ParkingCanvasObject>>{};
+    final createdIds = <String>{};
+    for (var copyIndex = 1; copyIndex <= copies; copyIndex++) {
+      for (final layer in _document.layers) {
+        final layerObjects = layer.objects
+            .where((object) => _selectedObjectIds.contains(object.id))
+            .toList(growable: false);
+        if (layerObjects.isEmpty) continue;
+        if (layer.locked) {
+          throw StateError('A selected canvas layer is locked.');
+        }
+        for (final object in layerObjects) {
+          final id = idFactory(object.id, copyIndex);
+          if (id.trim().isEmpty || occupiedIds.contains(id) ||
+              !createdIds.add(id)) {
+            throw StateError('Linear array generated a duplicate or invalid ID.');
+          }
+          (additionsByLayer[layer.id] ??= <ParkingCanvasObject>[]).add(
+            object.translated(deltaX * copyIndex, deltaY * copyIndex)
+                .copyWith(id: id),
+          );
+        }
+      }
+    }
+    final nextLayers = [
+      for (final layer in _document.layers)
+        additionsByLayer.containsKey(layer.id)
+            ? layer.copyWith(objects: [
+                ...layer.objects,
+                ...additionsByLayer[layer.id]!,
+              ])
+            : layer,
+    ];
+    _commit(_document.copyWith(layers: nextLayers));
+    _selectedObjectIds = createdIds;
+  }
+
   void deleteSelection() {
     if (_selectedObjectIds.isEmpty) return;
     final nextLayers = <ParkingCanvasLayer>[];
