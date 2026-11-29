@@ -426,6 +426,90 @@ void main() {
       expect(await parking.getParkingLots(), isEmpty);
     });
 
+    test('rejects a zone edit that would exclude a persisted space', () async {
+      await seedConfiguration();
+      final narrowedZone = ParkingZone(
+        id: 'zone-001',
+        companyId: companyId,
+        parkingLotId: 'lot-001',
+        code: 'A',
+        name: 'Zone A réduite',
+        boundary: ParkingPolygon(points: const [
+          ParkingPoint(x: 0, y: 0),
+          ParkingPoint(x: 4, y: 0),
+          ParkingPoint(x: 4, y: 10),
+          ParkingPoint(x: 0, y: 10),
+        ]),
+        createdAt: createdAt,
+        updatedAt: DateTime.utc(2026, 11, 29),
+      );
+
+      await expectLater(parking.upsertZone(narrowedZone), throwsArgumentError);
+      final persisted = await parking.getZone('zone-001');
+      expect(persisted!.boundary!.signedArea, 1000);
+      expect((await parking.getSpace('space-001'))!.rectangle!.centerX, 5);
+    });
+
+    test('saves edited zone geometry and moved spaces atomically', () async {
+      await seedConfiguration();
+      final narrowedZone = ParkingZone(
+        id: 'zone-001',
+        companyId: companyId,
+        parkingLotId: 'lot-001',
+        code: 'A',
+        name: 'Zone A réduite',
+        boundary: ParkingPolygon(points: const [
+          ParkingPoint(x: 5, y: 0),
+          ParkingPoint(x: 10, y: 0),
+          ParkingPoint(x: 10, y: 12),
+          ParkingPoint(x: 5, y: 12),
+        ]),
+        createdAt: createdAt,
+        updatedAt: DateTime.utc(2026, 11, 29),
+      );
+
+      await parking.upsertZonesAndSpaces(
+        zones: [narrowedZone],
+        spaces: [space(x: 7.5)],
+      );
+
+      final persistedZone = await parking.getZone('zone-001');
+      final persistedSpace = await parking.getSpace('space-001');
+      expect(persistedZone!.boundary!.signedArea, 60);
+      expect(persistedSpace!.rectangle!.centerX, 7.5);
+    });
+
+    test('rolls back zone and space edits when the final layout is invalid', () async {
+      await seedConfiguration(withSecondSpace: true);
+      final narrowedZone = ParkingZone(
+        id: 'zone-001',
+        companyId: companyId,
+        parkingLotId: 'lot-001',
+        code: 'A',
+        name: 'Zone A réduite',
+        boundary: ParkingPolygon(points: const [
+          ParkingPoint(x: 0, y: 0),
+          ParkingPoint(x: 10, y: 0),
+          ParkingPoint(x: 10, y: 12),
+          ParkingPoint(x: 0, y: 12),
+        ]),
+        createdAt: createdAt,
+        updatedAt: DateTime.utc(2026, 11, 29),
+      );
+
+      await expectLater(
+        parking.upsertZonesAndSpaces(
+          zones: [narrowedZone],
+          spaces: [space(x: 7.5)],
+        ),
+        throwsArgumentError,
+      );
+
+      expect((await parking.getZone('zone-001'))!.boundary!.signedArea, 1000);
+      expect((await parking.getSpace('space-001'))!.rectangle!.centerX, 5);
+      expect((await parking.getSpace('space-002'))!.rectangle!.centerX, 9);
+    });
+
     test('persists site, parking, calibrated plan, zone and spaces', () async {
       await seedConfiguration(withSecondSpace: true);
 
