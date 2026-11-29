@@ -236,5 +236,113 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('rotates a mixed group around one pivot and preserves dimensions', () {
+      final rectangle = _rect('p1', 2, 2, width: 2, length: 4);
+      final polygon = ParkingSpace(
+        id: 'poly-2',
+        companyId: 'company-1',
+        parkingZoneId: 'zone-1',
+        code: 'POLY-2',
+        shape: ParkingSpaceShape.polygon,
+        polygon: ParkingPolygon(points: const [
+          ParkingPoint(x: 4, y: 1),
+          ParkingPoint(x: 6, y: 1),
+          ParkingPoint(x: 5, y: 3),
+        ]),
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
+      );
+      final result = rotateParkingSpaces(
+        [rectangle, polygon],
+        90,
+        const ParkingPoint(x: 0, y: 0),
+        updatedAt: _nextUpdatedAt,
+      );
+
+      expect(result[0].rectangle!.centerX, closeTo(-2, 1e-9));
+      expect(result[0].rectangle!.centerY, closeTo(2, 1e-9));
+      expect(result[0].rectangle!.width, 2);
+      expect(result[0].rectangle!.length, 4);
+      expect(result[0].rectangle!.rotationDegrees, 90);
+      expect(result[1].polygon!.points.first.x, closeTo(-1, 1e-9));
+      expect(result[1].polygon!.points.first.y, closeTo(4, 1e-9));
+      expect(result.map((space) => space.id), ['p1', 'poly-2']);
+      expect(result.every((space) => space.updatedAt == _nextUpdatedAt), isTrue);
+    });
+
+    test('mirrors a group across vertical and horizontal axes', () {
+      final rectangle = _rect(
+        'p1',
+        3,
+        4,
+        width: 2,
+        length: 5,
+        rotation: 30,
+      );
+      final polygon = ParkingSpace(
+        id: 'poly-3',
+        companyId: 'company-1',
+        parkingZoneId: 'zone-1',
+        code: 'POLY-3',
+        shape: ParkingSpaceShape.polygon,
+        polygon: ParkingPolygon(points: const [
+          ParkingPoint(x: 1, y: 2),
+          ParkingPoint(x: 3, y: 2),
+          ParkingPoint(x: 2, y: 4),
+        ]),
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
+      );
+      final vertical = mirrorParkingSpaces(
+        [rectangle, polygon],
+        ParkingSpaceMirrorAxis.vertical,
+        const ParkingPoint(x: 0, y: 0),
+      );
+      expect(vertical[0].rectangle!.centerX, -3);
+      expect(vertical[0].rectangle!.centerY, 4);
+      expect(vertical[0].rectangle!.rotationDegrees, -30);
+      expect(vertical[1].polygon!.points.first.x, -1);
+      expect(vertical[1].polygon!.points.first.y, 2);
+
+      final horizontal = mirrorParkingSpaces(
+        [rectangle, polygon],
+        ParkingSpaceMirrorAxis.horizontal,
+        const ParkingPoint(x: 0, y: 0),
+      );
+      expect(horizontal[0].rectangle!.centerX, 3);
+      expect(horizontal[0].rectangle!.centerY, -4);
+      expect(horizontal[0].rectangle!.rotationDegrees, -30);
+      expect(horizontal[1].polygon!.points.first.x, 1);
+      expect(horizontal[1].polygon!.points.first.y, -2);
+    });
+
+    test('rejects invalid group transforms', () {
+      final source = [_rect('p1', 2, 2)];
+      expect(
+        () => rotateParkingSpaces(
+          source,
+          double.nan,
+          const ParkingPoint(x: 0, y: 0),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => mirrorParkingSpaces(
+          source,
+          ParkingSpaceMirrorAxis.vertical,
+          const ParkingPoint(x: double.infinity, y: 0),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => rotateParkingSpaces(
+          const [],
+          90,
+          const ParkingPoint(x: 0, y: 0),
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 }

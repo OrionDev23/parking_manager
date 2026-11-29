@@ -355,3 +355,150 @@ void _ensureUniqueSpaces(List<ParkingSpace> spaces) {
     }
   }
 }
+
+
+enum ParkingSpaceMirrorAxis { vertical, horizontal }
+
+/// Rotates a group of real parking spaces around a shared plan-coordinate pivot.
+/// Rectangular dimensions and polygon topology are preserved.
+List<ParkingSpace> rotateParkingSpaces(
+  Iterable<ParkingSpace> input,
+  double degrees,
+  ParkingPoint pivot, {
+  DateTime? updatedAt,
+}) {
+  final spaces = input.toList(growable: false);
+  _ensureUniqueSpaces(spaces);
+  if (spaces.isEmpty) {
+    throw ArgumentError('Select at least one parking space to rotate.');
+  }
+  if (!degrees.isFinite || !pivot.isFinite) {
+    throw ArgumentError('Rotation angle and pivot must be finite.');
+  }
+  if (degrees.abs() <= 1e-9) return spaces;
+
+  final radians = degrees * math.pi / 180;
+  final cosine = math.cos(radians);
+  final sine = math.sin(radians);
+  final timestamp = (updatedAt ?? DateTime.now()).toUtc();
+
+  return [
+    for (final space in spaces)
+      _transformParkingSpace(
+        space,
+        updatedAt: timestamp,
+        rectangle: space.shape == ParkingSpaceShape.rectangle
+            ? () {
+                final geometry = space.rectangle!;
+                final dx = geometry.centerX - pivot.x;
+                final dy = geometry.centerY - pivot.y;
+                return ParkingSpaceGeometry(
+                  centerX: pivot.x + dx * cosine - dy * sine,
+                  centerY: pivot.y + dx * sine + dy * cosine,
+                  width: geometry.width,
+                  length: geometry.length,
+                  rotationDegrees: geometry.rotationDegrees + degrees,
+                );
+              }()
+            : null,
+        polygon: space.shape == ParkingSpaceShape.polygon
+            ? ParkingPolygon(
+                points: [
+                  for (final point in space.polygon!.points)
+                    ParkingPoint(
+                      x: pivot.x +
+                          (point.x - pivot.x) * cosine -
+                          (point.y - pivot.y) * sine,
+                      y: pivot.y +
+                          (point.x - pivot.x) * sine +
+                          (point.y - pivot.y) * cosine,
+                    ),
+                ],
+              )
+            : null,
+      ),
+  ];
+}
+
+/// Mirrors a group around the vertical (left/right) or horizontal (top/bottom)
+/// line passing through [pivot]. Rotation handedness is reversed for rectangles.
+List<ParkingSpace> mirrorParkingSpaces(
+  Iterable<ParkingSpace> input,
+  ParkingSpaceMirrorAxis axis,
+  ParkingPoint pivot, {
+  DateTime? updatedAt,
+}) {
+  final spaces = input.toList(growable: false);
+  _ensureUniqueSpaces(spaces);
+  if (spaces.isEmpty) {
+    throw ArgumentError('Select at least one parking space to mirror.');
+  }
+  if (!pivot.isFinite) {
+    throw ArgumentError('Mirror pivot must be finite.');
+  }
+  final timestamp = (updatedAt ?? DateTime.now()).toUtc();
+
+  return [
+    for (final space in spaces)
+      _transformParkingSpace(
+        space,
+        updatedAt: timestamp,
+        rectangle: space.shape == ParkingSpaceShape.rectangle
+            ? ParkingSpaceGeometry(
+                centerX: axis == ParkingSpaceMirrorAxis.vertical
+                    ? 2 * pivot.x - space.rectangle!.centerX
+                    : space.rectangle!.centerX,
+                centerY: axis == ParkingSpaceMirrorAxis.horizontal
+                    ? 2 * pivot.y - space.rectangle!.centerY
+                    : space.rectangle!.centerY,
+                width: space.rectangle!.width,
+                length: space.rectangle!.length,
+                rotationDegrees: -space.rectangle!.rotationDegrees,
+              )
+            : null,
+        polygon: space.shape == ParkingSpaceShape.polygon
+            ? ParkingPolygon(
+                points: [
+                  for (final point in space.polygon!.points)
+                    ParkingPoint(
+                      x: axis == ParkingSpaceMirrorAxis.vertical
+                          ? 2 * pivot.x - point.x
+                          : point.x,
+                      y: axis == ParkingSpaceMirrorAxis.horizontal
+                          ? 2 * pivot.y - point.y
+                          : point.y,
+                    ),
+                ],
+              )
+            : null,
+      ),
+  ];
+}
+
+ParkingSpace _transformParkingSpace(
+  ParkingSpace source, {
+  required DateTime updatedAt,
+  ParkingSpaceGeometry? rectangle,
+  ParkingPolygon? polygon,
+}) {
+  source.validate();
+  return ParkingSpace(
+    id: source.id,
+    companyId: source.companyId,
+    parkingZoneId: source.parkingZoneId,
+    code: source.code,
+    type: source.type,
+    status: source.status,
+    shape: source.shape,
+    rectangle: rectangle ?? source.rectangle,
+    polygon: polygon ?? source.polygon,
+    rowCode: source.rowCode,
+    sortOrder: source.sortOrder,
+    maxLengthMm: source.maxLengthMm,
+    maxWidthMm: source.maxWidthMm,
+    maxHeightMm: source.maxHeightMm,
+    maxWeightKg: source.maxWeightKg,
+    createdAt: source.createdAt,
+    updatedAt: updatedAt,
+  )..validate();
+}

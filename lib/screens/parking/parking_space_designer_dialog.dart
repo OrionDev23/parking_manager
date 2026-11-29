@@ -281,6 +281,64 @@ class _ParkingSpaceDesignerDialogState
     });
   }
 
+  ParkingPoint _selectionCenter(List<ParkingSpace> selected) {
+    final bounds = selected.map(parkingSpaceBounds).toList(growable: false);
+    final minX = bounds.map((item) => item.minX).reduce(math.min);
+    final maxX = bounds.map((item) => item.maxX).reduce(math.max);
+    final minY = bounds.map((item) => item.minY).reduce(math.min);
+    final maxY = bounds.map((item) => item.maxY).reduce(math.max);
+    return ParkingPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2);
+  }
+
+  void _transformSelectedGroup({
+    required String operation,
+    double rotationDegrees = 0,
+    ParkingSpaceMirrorAxis? mirrorAxis,
+  }) {
+    final selected = _selectedSpacesInOrder();
+    if (selected.isEmpty) return;
+    try {
+      final pivot = _selectionCenter(selected);
+      final now = DateTime.now().toUtc();
+      final transformed = mirrorAxis == null
+          ? rotateParkingSpaces(
+              selected,
+              rotationDegrees,
+              pivot,
+              updatedAt: now,
+            )
+          : mirrorParkingSpaces(
+              selected,
+              mirrorAxis,
+              pivot,
+              updatedAt: now,
+            );
+      final replacements = {
+        for (final space in transformed) space.id: space,
+      };
+      final candidateSpaces = [
+        for (final space in _spaces) replacements[space.id] ?? space,
+      ];
+      for (final candidate in transformed) {
+        if (!_isSpaceValid(candidate, againstSpaces: candidateSpaces)) {
+          final reason = _error ?? 'Géométrie invalide.';
+          setState(() => _error =
+              '$operation annulé en totalité : ${candidate.code} — $reason');
+          return;
+        }
+      }
+      final before = _captureSnapshot();
+      setState(() {
+        _spaces = candidateSpaces;
+        _error = null;
+        _notice = '$operation appliqué à ${transformed.length} place(s).';
+      });
+      _pushHistory(before);
+    } catch (error) {
+      if (mounted) setState(() => _error = '$operation impossible : $error');
+    }
+  }
+
   void _rotateSelected(double degrees) {
     final selected=_selectedSpace;
     if(selected==null) return;
@@ -344,6 +402,13 @@ class _ParkingSpaceDesignerDialogState
     }
     if (control && shift && key == LogicalKeyboardKey.keyA) {
       _showSpaceArrangementDialog();
+      return KeyEventResult.handled;
+    }
+    if (control && shift && key == LogicalKeyboardKey.keyR) {
+      _transformSelectedGroup(
+        operation: 'Rotation +90°',
+        rotationDegrees: 90,
+      );
       return KeyEventResult.handled;
     }
     if(control && key==LogicalKeyboardKey.keyD) {
@@ -1916,6 +1981,42 @@ class _ParkingSpaceDesignerDialogState
               ? null
               : _showSpaceArrangementDialog,
           child: const Text('Aligner / distribuer Ctrl+Maj+A'),
+        ),
+        Button(
+          onPressed: _selectedSpaceIds.isEmpty
+              ? null
+              : () => _transformSelectedGroup(
+                    operation: 'Rotation +90°',
+                    rotationDegrees: 90,
+                  ),
+          child: const Text('Rotation +90°'),
+        ),
+        Button(
+          onPressed: _selectedSpaceIds.isEmpty
+              ? null
+              : () => _transformSelectedGroup(
+                    operation: 'Rotation −90°',
+                    rotationDegrees: -90,
+                  ),
+          child: const Text('Rotation −90°'),
+        ),
+        Button(
+          onPressed: _selectedSpaceIds.isEmpty
+              ? null
+              : () => _transformSelectedGroup(
+                    operation: 'Miroir gauche / droite',
+                    mirrorAxis: ParkingSpaceMirrorAxis.vertical,
+                  ),
+          child: const Text('Miroir G/D'),
+        ),
+        Button(
+          onPressed: _selectedSpaceIds.isEmpty
+              ? null
+              : () => _transformSelectedGroup(
+                    operation: 'Miroir haut / bas',
+                    mirrorAxis: ParkingSpaceMirrorAxis.horizontal,
+                  ),
+          child: const Text('Miroir H/B'),
         ),
         FilledButton(
           onPressed: widget.zones.isEmpty
