@@ -1297,6 +1297,7 @@ class _ParkingSpaceDesignerDialogState
     setState(() {
       _spaces = [..._spaces, candidate];
       _selectedSpaceId = candidate.id;
+      _selectedSpaceIds = {candidate.id};
     });
     if (!_isSpaceValid(candidate)) {
       setState(() {
@@ -2316,6 +2317,10 @@ class _ParkingSpaceDesignerPainter extends CustomPainter {
       oldDelegate.spaces != spaces ||
       oldDelegate.zones != zones ||
       oldDelegate.selectedSpaceId != selectedSpaceId ||
+      oldDelegate.selectedSpaceIds != selectedSpaceIds ||
+      oldDelegate.selectionWindowStart != selectionWindowStart ||
+      oldDelegate.selectionWindowEnd != selectionWindowEnd ||
+      oldDelegate.selectionWindowCrossing != selectionWindowCrossing ||
       oldDelegate.draftStart != draftStart ||
       oldDelegate.draftEnd != draftEnd ||
       oldDelegate.polygonDraft != polygonDraft ||
