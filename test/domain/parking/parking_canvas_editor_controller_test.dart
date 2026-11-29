@@ -207,6 +207,79 @@ void main() {
       expect(points, [1, 5.5, 10]);
     });
 
+    test('selects fully contained objects with a window and crossing hits edges', () {
+      final document = ParkingCanvasDocument(layers: [
+        const ParkingCanvasLayer(
+          id: 'layer-annotations',
+          type: ParkingCanvasLayerType.annotations,
+          name: 'Annotations',
+          objects: [
+            ParkingCanvasObject(
+              id: 'inside', type: ParkingCanvasObjectType.rectangle,
+              points: [ParkingPoint(x: 2, y: 2), ParkingPoint(x: 4, y: 2), ParkingPoint(x: 4, y: 4), ParkingPoint(x: 2, y: 4)],
+            ),
+            ParkingCanvasObject(
+              id: 'crossing', type: ParkingCanvasObjectType.rectangle,
+              points: [ParkingPoint(x: 9, y: 2), ParkingPoint(x: 11, y: 2), ParkingPoint(x: 11, y: 4), ParkingPoint(x: 9, y: 4)],
+            ),
+            ParkingCanvasObject(
+              id: 'outside', type: ParkingCanvasObjectType.text,
+              points: [ParkingPoint(x: 14, y: 3)], label: 'outside',
+            ),
+          ],
+        ),
+      ]);
+      final editor = ParkingCanvasEditorController(document: document, widthM: 20, heightM: 12);
+      editor.selectByWindow(
+        startX: 1, startY: 1, endX: 10, endY: 5, crossing: false,
+      );
+      expect(editor.selectedObjectIds, {'inside'});
+      editor.selectByWindow(
+        startX: 10, startY: 1, endX: 1, endY: 5, crossing: true,
+      );
+      expect(editor.selectedObjectIds, {'inside', 'crossing'});
+    });
+
+    test('creates a linear array with exact metric offsets and new IDs', () {
+      final editor = ParkingCanvasEditorController(
+        document: documentWithObject(),
+        widthM: 20,
+        heightM: 12,
+      );
+      editor.selectObjects(['road-01']);
+      editor.linearArraySelection(
+        copies: 3,
+        deltaX: 2.5,
+        deltaY: 0,
+        idFactory: (sourceId, copyIndex) => '$sourceId-array-$copyIndex',
+      );
+      final objects = editor.document.layers.first.objects;
+      expect(objects, hasLength(4));
+      expect(objects.map((object) => object.points.first.x), [2, 4.5, 7, 9.5]);
+      expect(editor.selectedObjectIds,
+          {'road-01-array-1', 'road-01-array-2', 'road-01-array-3'});
+    });
+
+    test('linear array rejects out-of-plan copies atomically', () {
+      final editor = ParkingCanvasEditorController(
+        document: documentWithObject(),
+        widthM: 20,
+        heightM: 12,
+      );
+      editor.selectObjects(['road-01']);
+      expect(
+        () => editor.linearArraySelection(
+          copies: 2,
+          deltaX: 10,
+          deltaY: 0,
+          idFactory: (sourceId, copyIndex) => '$sourceId-array-$copyIndex',
+        ),
+        throwsArgumentError,
+      );
+      expect(editor.document.layers.first.objects, hasLength(1));
+      expect(editor.document.layers.first.objects.single.points.first.x, 2);
+    });
+
     test('refuses mutations on locked layers or objects', () {
       final document = ParkingCanvasDocument(
         layers: [
