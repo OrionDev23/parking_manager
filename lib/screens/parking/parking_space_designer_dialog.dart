@@ -283,10 +283,18 @@ class _ParkingSpaceDesignerDialogState
 
   ParkingPoint _selectionCenter(List<ParkingSpace> selected) {
     final bounds = selected.map(parkingSpaceBounds).toList(growable: false);
-    final minX = bounds.map((item) => item.minX).reduce(math.min);
-    final maxX = bounds.map((item) => item.maxX).reduce(math.max);
-    final minY = bounds.map((item) => item.minY).reduce(math.min);
-    final maxY = bounds.map((item) => item.maxY).reduce(math.max);
+    final minX = bounds
+        .map((item) => item.minX)
+        .reduce((first, second) => math.min(first, second).toDouble());
+    final maxX = bounds
+        .map((item) => item.maxX)
+        .reduce((first, second) => math.max(first, second).toDouble());
+    final minY = bounds
+        .map((item) => item.minY)
+        .reduce((first, second) => math.min(first, second).toDouble());
+    final maxY = bounds
+        .map((item) => item.maxY)
+        .reduce((first, second) => math.max(first, second).toDouble());
     return ParkingPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2);
   }
 
