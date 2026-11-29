@@ -402,7 +402,6 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onPanStart(DragStartDetails details) {
-    if (_drawing) return;
     if (_panMode || _spacePanHeld) {
       setState(() {
         _dragPan = true;
@@ -413,6 +412,7 @@ class _ParkingZoneBoundaryEditorDialogState
       });
       return;
     }
+    if (_drawing) return;
     final size = _canvasSize;
     if (size == null) return;
     final world = _toWorld(details.localPosition, size);
@@ -625,25 +625,25 @@ class _ParkingZoneBoundaryEditorDialogState
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowLeft:
         if (_panMode || _spacePanHeld) {
-          setState(() => _panOffset += Offset(shift ? 64 : 16, 0));
+          setState(() => _panOffset += ui.Offset(shift ? 64 : 16, 0));
           return KeyEventResult.handled;
         }
         break;
       case LogicalKeyboardKey.arrowRight:
         if (_panMode || _spacePanHeld) {
-          setState(() => _panOffset += Offset(shift ? -64 : -16, 0));
+          setState(() => _panOffset += ui.Offset(shift ? -64 : -16, 0));
           return KeyEventResult.handled;
         }
         break;
       case LogicalKeyboardKey.arrowUp:
         if (_panMode || _spacePanHeld) {
-          setState(() => _panOffset += Offset(0, shift ? 64 : 16));
+          setState(() => _panOffset += ui.Offset(0, shift ? 64 : 16));
           return KeyEventResult.handled;
         }
         break;
       case LogicalKeyboardKey.arrowDown:
         if (_panMode || _spacePanHeld) {
-          setState(() => _panOffset += Offset(0, shift ? -64 : -16));
+          setState(() => _panOffset += ui.Offset(0, shift ? -64 : -16));
           return KeyEventResult.handled;
         }
         break;
@@ -664,6 +664,7 @@ class _ParkingZoneBoundaryEditorDialogState
       default:
         return KeyEventResult.ignored;
     }
+    return KeyEventResult.ignored;
   }
 
   void _save() {
