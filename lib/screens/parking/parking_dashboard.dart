@@ -493,7 +493,9 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
     }
     if (changedZones.isEmpty &&
         changedSpaces.isEmpty &&
-        deletedZoneIds.isEmpty) return;
+        deletedZoneIds.isEmpty) {
+      return;
+    }
 
     try {
       await services.local.upsertZonesAndSpaces(
