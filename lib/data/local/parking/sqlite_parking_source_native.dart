@@ -524,8 +524,9 @@ class SqliteParkingSource implements LocalParkingSource {
   Future<void> upsertZonesAndSpaces({
     required List<ParkingZone> zones,
     required List<ParkingSpace> spaces,
+    List<String> deleteZoneIds = const [],
   }) async {
-    if (zones.isEmpty && spaces.isEmpty) return;
+    if (zones.isEmpty && spaces.isEmpty && deleteZoneIds.isEmpty) return;
 
     final zoneIds = <String>{};
     for (final zone in zones) {
@@ -538,6 +539,18 @@ class SqliteParkingSource implements LocalParkingSource {
       }
     }
 
+    final deletionIds = <String>{};
+    for (final zoneId in deleteZoneIds) {
+      if (zoneId.trim().isEmpty || zoneId.length > 36) {
+        throw ArgumentError.value(zoneId, 'deleteZoneIds');
+      }
+      if (!deletionIds.add(zoneId) || zoneIds.contains(zoneId)) {
+        throw ArgumentError(
+          'A zone cannot be updated and deleted in the same batch.',
+        );
+      }
+    }
+
     final spaceIds = <String>{};
     for (final space in spaces) {
       space.validate();
@@ -545,7 +558,7 @@ class SqliteParkingSource implements LocalParkingSource {
         throw StateError('Space company does not match the active company.');
       }
       if (!spaceIds.add(space.id)) {
-        throw ArgumentError('A batch space update contains a duplicate ID.');
+        throw ArgumentError('A bulk space update contains a duplicate ID.');
       }
     }
 
@@ -556,6 +569,30 @@ class SqliteParkingSource implements LocalParkingSource {
       for (final space in spaces) {
         _upsertSpaceInTransaction(space);
       }
+
+      // Deletions happen after reassignments. If any reference remains, the
+      // whole batch (including the reassignments) is rolled back.
+      for (final zoneId in deletionIds) {
+        _assertTenantOwnership('parking_zones', zoneId);
+        if (_rowById('parking_zones', zoneId) == null) {
+          throw StateError('The zone to delete does not exist in this company.');
+        }
+        final remainingSpaces = _db.select(
+          '''SELECT id FROM parking_spaces
+             WHERE company_id = ? AND parking_zone_id = ? LIMIT 1''',
+          [companyId, zoneId],
+        );
+        if (remainingSpaces.isNotEmpty) {
+          throw StateError(
+            'The zone cannot be deleted while parking spaces still reference it.',
+          );
+        }
+        _db.execute(
+          'DELETE FROM parking_zones WHERE id = ? AND company_id = ?',
+          [zoneId, companyId],
+        );
+      }
+
       for (final zone in zones) {
         validateParkingZoneBoundary(
           zone: zone,
