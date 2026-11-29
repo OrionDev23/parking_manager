@@ -181,8 +181,10 @@ ParkingPolygon mergeAdjacentParkingPolygons(
   }
 
   final a = List<ParkingPoint>.of(first.points);
-  final b = List<ParkingPoint>.of(second.points);
-  if (first.signedArea * second.signedArea < 0) b.reverse();
+  var b = List<ParkingPoint>.of(second.points);
+  if (first.signedArea * second.signedArea < 0) {
+    b = b.reversed.toList(growable: false);
+  }
 
   final sharedEdges = <({int first, int second})>[];
   for (var i = 0; i < a.length; i++) {
