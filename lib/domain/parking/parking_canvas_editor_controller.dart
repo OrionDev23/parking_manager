@@ -1,7 +1,9 @@
 import 'parking_canvas_document.dart';
 import 'parking_geometry.dart';
 
-enum ParkingCanvasAlignment { left, centerX, right, bottom, centerY, top }\n\nenum ParkingCanvasTool {
+enum ParkingCanvasAlignment { left, centerX, right, bottom, centerY, top }
+
+enum ParkingCanvasTool {
   select,
   hand,
   rectangle,
