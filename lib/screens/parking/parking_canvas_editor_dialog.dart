@@ -67,6 +67,9 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   List<ParkingPoint> _polygonPoints = [];
   ParkingPoint? _draftStart;
   ParkingPoint? _draftEnd;
+  ParkingPoint? _selectionDragStartWorld;
+  double _selectionAppliedDeltaX = 0;
+  double _selectionAppliedDeltaY = 0;
 
   @override
   void initState() {
@@ -453,6 +456,9 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _draggingCamera = tool == ParkingCanvasTool.hand || _spacePanHeld;
       _draftStart = null;
       _draftEnd = null;
+      _selectionDragStartWorld = null;
+      _selectionAppliedDeltaX = 0;
+      _selectionAppliedDeltaY = 0;
       if (tool == ParkingCanvasTool.select) {
         final hit = _hitTest(_toWorld(screen, camera));
         if (hit == null) {
@@ -461,6 +467,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
           _editor.selectObjects([hit]);
           _editor.beginTransaction();
           _draggingSelection = true;
+          _selectionDragStartWorld = _toWorld(screen, camera);
         }
         _syncSelectedLabel();
       } else if (tool != ParkingCanvasTool.hand &&
@@ -522,18 +529,24 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     if (_draggingSelection && _editor.selectedObjectIds.isNotEmpty) {
       final previousWorld = _toWorld(previousScreen, camera);
       final currentWorld = _toWorld(screen, camera);
-      var deltaX = currentWorld.x - previousWorld.x;
-      var deltaY = currentWorld.y - previousWorld.y;
+      final dragStart = _selectionDragStartWorld;
+      if (dragStart == null) return;
+      var constrainedX = currentWorld.x - dragStart.x;
+      var constrainedY = currentWorld.y - dragStart.y;
       if (_orthoMode) {
-        if (deltaX.abs() >= deltaY.abs()) {
-          deltaY = 0;
+        if (constrainedX.abs() >= constrainedY.abs()) {
+          constrainedY = 0;
         } else {
-          deltaX = 0;
+          constrainedX = 0;
         }
       }
+      final deltaX = constrainedX - _selectionAppliedDeltaX;
+      final deltaY = constrainedY - _selectionAppliedDeltaY;
       if (deltaX == 0 && deltaY == 0) return;
       try {
         _editor.moveSelection(deltaX, deltaY);
+        _selectionAppliedDeltaX = constrainedX;
+        _selectionAppliedDeltaY = constrainedY;
         setState(() {
           _selectionWasMoved = true;
           _lastScreenPosition = screen;
@@ -573,6 +586,9 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _selectionWasMoved = false;
       _draggingCamera = false;
       _lastScreenPosition = null;
+      _selectionDragStartWorld = null;
+      _selectionAppliedDeltaX = 0;
+      _selectionAppliedDeltaY = 0;
       _lastScale = 1;
     });
   }
