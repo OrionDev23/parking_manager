@@ -404,7 +404,7 @@ class _ParkingZoneBoundaryEditorDialogState
 
   void _insertVertex(ui.Offset screen) {
     final size = _canvasSize;
-    if (size == null || _points.length < 3 || _drawing) return;
+    if (size == null || _points.length < 3 || _drawing || _splitMode) return;
     final world = _toWorld(screen, size);
     var closestEdge = -1;
     var closestPoint = const ParkingPoint(x: 0, y: 0);
@@ -473,7 +473,7 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onDoubleTapDown(TapDownDetails details) {
-    if (!_drawing && !_panMode && !_spacePanHeld) {
+    if (!_drawing && !_splitMode && !_panMode && !_spacePanHeld) {
       _insertVertex(details.localPosition);
     }
   }
@@ -482,6 +482,7 @@ class _ParkingZoneBoundaryEditorDialogState
     if (_panMode || _spacePanHeld) {
       setState(() {
         _dragPan = true;
+        _dragSnapshot = null;
         _dragSource = null;
         _dragStart = null;
         _dragVertex = null;
@@ -489,7 +490,7 @@ class _ParkingZoneBoundaryEditorDialogState
       });
       return;
     }
-    if (_drawing) return;
+    if (_drawing || _splitMode) return;
     final size = _canvasSize;
     if (size == null) return;
     final world = _toWorld(details.localPosition, size);
@@ -901,6 +902,16 @@ class _ParkingZoneBoundaryEditorDialogState
 
   void _startSplit() {
     if (_points.length < 3) return;
+    try {
+      if (!isParkingPolygonConvex(ParkingPolygon(points: _points))) {
+        throw ArgumentError(
+          'Le découpage automatique est limité aux contours convexes. Pour une zone concave, redessine-la en plusieurs zones simples.',
+        );
+      }
+    } catch (error) {
+      setState(() => _error = error.toString());
+      return;
+    }
     setState(() {
       _drawing = false;
       _draft = [];
