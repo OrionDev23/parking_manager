@@ -443,7 +443,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
     final layout = data.layouts.isEmpty ? null : data.layouts.first;
     if (services == null || layout == null || kIsWeb) return;
 
-    final editedSpaces = await showDialog<List<ParkingSpace>>(
+    final result = await showDialog<ParkingSpaceDesignerResult>(
       context: context,
       barrierDismissible: false,
       builder: (context) => ParkingSpaceDesignerDialog(
@@ -460,33 +460,50 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         mutedColor: theme.mutedTextColor,
       ),
     );
-    if (editedSpaces == null || !mounted) return;
+    if (result == null || !mounted) return;
     if (_services?.companyId != services.companyId) return;
 
-    final originalById = {
+    final originalZonesById = {
+      for (final zone in data.zones) zone.id: zone,
+    };
+    final changedZones = <ParkingZone>[];
+    for (final zone in result.zones) {
+      final original = originalZonesById[zone.id];
+      if (original == null ||
+          jsonEncode(original.toJson()) != jsonEncode(zone.toJson())) {
+        changedZones.add(zone);
+      }
+    }
+
+    final originalSpacesById = {
       for (final space in data.spaces) space.id: space,
     };
     final changedSpaces = <ParkingSpace>[];
-    for (final space in editedSpaces) {
-      final original = originalById[space.id];
+    for (final space in result.spaces) {
+      final original = originalSpacesById[space.id];
       if (original == null ||
           jsonEncode(original.toJson()) != jsonEncode(space.toJson())) {
         changedSpaces.add(space);
       }
     }
-    if (changedSpaces.isEmpty) return;
+    if (changedZones.isEmpty && changedSpaces.isEmpty) return;
 
     try {
-      await services.local.upsertSpaces(changedSpaces);
+      await services.local.upsertZonesAndSpaces(
+        zones: changedZones,
+        spaces: changedSpaces,
+      );
       if (!mounted) return;
-      _selectedSpaceId = changedSpaces.last.id;
+      if (changedSpaces.isNotEmpty) {
+        _selectedSpaceId = changedSpaces.last.id;
+      }
       _refresh(parkingLotId: layout.parkingLotId);
       displayInfoBar(
         context,
         builder: (context, close) => InfoBar(
-          title: const Text('Plan des places enregistré'),
+          title: const Text('Plan du parking enregistré'),
           content: Text(
-            '${changedSpaces.length} place(s) ajoutée(s) ou modifiée(s). Toutes les modifications ont été enregistrées ensemble.',
+            '${changedZones.length} zone(s) et ${changedSpaces.length} place(s) enregistrée(s). Les modifications géométriques ont été validées dans une transaction unique.',
           ),
           severity: InfoBarSeverity.success,
         ),
