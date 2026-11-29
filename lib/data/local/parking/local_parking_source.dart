@@ -37,6 +37,7 @@ abstract interface class LocalParkingSource {
   Future<void> upsertZonesAndSpaces({
     required List<ParkingZone> zones,
     required List<ParkingSpace> spaces,
+    List<String> deleteZoneIds = const [],
   });
 
   Future<List<ParkingSpace>> getSpaces(String parkingZoneId);
