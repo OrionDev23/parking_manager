@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'parking_canvas_document.dart';
 import 'parking_geometry.dart';
 
-enum ParkingCanvasSnapKind { endpoint, midpoint, center }
+enum ParkingCanvasSnapKind { endpoint, midpoint, center, nearest, intersection }
 
 class ParkingCanvasSnapResult {
   final ParkingPoint point;
@@ -32,12 +32,14 @@ class ParkingCanvasSnapper {
     final toleranceSquared = toleranceM * toleranceM;
     ParkingCanvasSnapResult? best;
     var bestSquared = toleranceSquared;
+    final segments = <({ParkingPoint start, ParkingPoint end})>[];
 
     void consider(ParkingPoint candidate, ParkingCanvasSnapKind kind) {
       final dx = candidate.x - point.x;
       final dy = candidate.y - point.y;
       final distanceSquared = dx * dx + dy * dy;
-      if (distanceSquared <= bestSquared) {
+      if (distanceSquared <= toleranceSquared &&
+          (best == null || distanceSquared < bestSquared)) {
         bestSquared = distanceSquared;
         best = ParkingCanvasSnapResult(
           point: candidate,
@@ -63,6 +65,7 @@ class ParkingCanvasSnapper {
       for (var index = 0; index < segmentCount; index++) {
         final start = object.points[index];
         final end = object.points[(index + 1) % object.points.length];
+        segments.add((start: start, end: end));
         consider(
           ParkingPoint(
             x: (start.x + end.x) / 2,
@@ -79,6 +82,55 @@ class ParkingCanvasSnapper {
         ),
         ParkingCanvasSnapKind.center,
       );
+    }
+
+    // Nearest point on each segment, clamped to the finite segment.
+    for (final segment in segments) {
+      final dx = segment.end.x - segment.start.x;
+      final dy = segment.end.y - segment.start.y;
+      final lengthSquared = dx * dx + dy * dy;
+      if (lengthSquared <= 1e-12) continue;
+      final projection = (((point.x - segment.start.x) * dx +
+              (point.y - segment.start.y) * dy) /
+          lengthSquared).clamp(0.0, 1.0).toDouble();
+      consider(
+        ParkingPoint(
+          x: segment.start.x + projection * dx,
+          y: segment.start.y + projection * dy,
+        ),
+        ParkingCanvasSnapKind.nearest,
+      );
+    }
+
+    // True intersections only: endpoints are already handled by endpoint snap.
+    for (var firstIndex = 0; firstIndex < segments.length; firstIndex++) {
+      final first = segments[firstIndex];
+      final rx = first.end.x - first.start.x;
+      final ry = first.end.y - first.start.y;
+      for (var secondIndex = firstIndex + 1;
+          secondIndex < segments.length;
+          secondIndex++) {
+        final second = segments[secondIndex];
+        final sx = second.end.x - second.start.x;
+        final sy = second.end.y - second.start.y;
+        final denominator = rx * sy - ry * sx;
+        if (denominator.abs() <= 1e-10) continue;
+        final qpx = second.start.x - first.start.x;
+        final qpy = second.start.y - first.start.y;
+        final t = (qpx * sy - qpy * sx) / denominator;
+        final u = (qpx * ry - qpy * rx) / denominator;
+        if (t <= 1e-8 || t >= 1 - 1e-8 ||
+            u <= 1e-8 || u >= 1 - 1e-8) {
+          continue;
+        }
+        consider(
+          ParkingPoint(
+            x: first.start.x + t * rx,
+            y: first.start.y + t * ry,
+          ),
+          ParkingCanvasSnapKind.intersection,
+        );
+      }
     }
     return best;
   }

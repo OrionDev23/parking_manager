@@ -59,6 +59,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   String? _error;
   bool _snapToGrid = true;
   bool _objectSnapEnabled = true;
+  ParkingCanvasSnapResult? _activeSnapResult;
   bool _orthoMode = false;
   bool _showGrid = true;
   bool _spacePanHeld = false;
@@ -218,8 +219,12 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
         candidates,
         toleranceM: 10 / scale,
       );
-      if (snapped != null) return snapped.point;
+      if (snapped != null) {
+        _activeSnapResult = snapped;
+        return snapped.point;
+      }
     }
+    _activeSnapResult = null;
     if (!_snapToGrid) return point;
     final step = widget.layout.gridStepM;
     return ParkingPoint(
@@ -508,6 +513,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _windowSelectionAdditive = false;
       _selectionHorizontalAxis = null;
       _draftHorizontalAxis = null;
+      _activeSnapResult = null;
       _selectionWindowStartWorld = null;
       _selectionWindowEndWorld = null;
       _selectionWasMoved = false;
@@ -684,6 +690,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _selectionWindowEndWorld = null;
       _selectionHorizontalAxis = null;
       _draftHorizontalAxis = null;
+      _activeSnapResult = null;
       _selectionWasMoved = false;
       _draggingCamera = false;
       _lastScreenPosition = null;
@@ -1394,7 +1401,20 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _toolbar(),
-            const SizedBox(height: 8),
+            const SizedBox(height: 3),
+            Text(
+              'V Sélection • H Navigation • R Rectangle • P Polygone • '
+              'F3 Accrochage objets • F7 Grille • F8 Ortho • F9 Grille magnétique • '
+              'Ctrl+D Dupliquer • Ctrl+Maj+D Réseau • Ctrl+M Déplacement • '
+              'Ctrl+Z / Ctrl+Y Annuler / Rétablir • Échap Annuler',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: FluentTheme.of(context).typography.caption?.copyWith(
+                    color: widget.mutedColor,
+                    fontSize: 10,
+                  ),
+            ),
+            const SizedBox(height: 5),
             _layerControls(),
             const SizedBox(height: 8),
             Expanded(
@@ -1448,6 +1468,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
                               selectionWindowCrossing:
                                   (_selectionWindowEndWorld?.x ?? 0) <
                                       (_selectionWindowStartWorld?.x ?? 0),
+                              snapResult: _activeSnapResult,
                               selectedObjectIds: _editor.selectedObjectIds,
                               showGrid: _showGrid,
                               primaryColor: widget.primaryColor,
@@ -1590,6 +1611,7 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
   final ParkingPoint? selectionWindowStart;
   final ParkingPoint? selectionWindowEnd;
   final bool selectionWindowCrossing;
+  final ParkingCanvasSnapResult? snapResult;
   final Set<String> selectedObjectIds;
   final bool showGrid;
   final Color primaryColor;
@@ -1613,6 +1635,7 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
     required this.selectionWindowStart,
     required this.selectionWindowEnd,
     required this.selectionWindowCrossing,
+    required this.snapResult,
     required this.selectedObjectIds,
     required this.showGrid,
     required this.primaryColor,
@@ -1980,6 +2003,36 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
               : primaryColor
           ..style = ui.PaintingStyle.stroke
           ..strokeWidth = 1.2,
+      );
+    }
+
+    final snapped = snapResult;
+    if (snapped != null) {
+      final position = _screen(snapped.point);
+      final markerPaint = ui.Paint()
+        ..color = primaryColor
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1.6;
+      canvas.drawCircle(position, 7, markerPaint);
+      canvas.drawLine(
+        position.translate(-11, 0),
+        position.translate(-4, 0),
+        markerPaint,
+      );
+      canvas.drawLine(
+        position.translate(4, 0),
+        position.translate(11, 0),
+        markerPaint,
+      );
+      canvas.drawLine(
+        position.translate(0, -11),
+        position.translate(0, -4),
+        markerPaint,
+      );
+      canvas.drawLine(
+        position.translate(0, 4),
+        position.translate(0, 11),
+        markerPaint,
       );
     }
 
