@@ -832,7 +832,7 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
       text: TextSpan(
         text: text,
         style: TextStyle(
-          color: mutedColor,
+          color: textColor,
           fontSize: 11,
           fontWeight: FontWeight.w700,
         ),
