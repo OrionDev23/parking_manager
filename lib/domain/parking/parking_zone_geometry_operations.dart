@@ -310,6 +310,27 @@ bool parkingPolygonsOverlap(
   for (final point in second.points) {
     if (strictlyInside(point, first)) return true;
   }
+  // A smaller polygon may share all of its vertices with the larger
+  // polygon's outside boundary (for example, two rectangles after a merge).
+  // Edge midpoints reveal whether its interior lies inside the larger area.
+  for (var i = 0; i < first.points.length; i++) {
+    final a = first.points[i];
+    final b = first.points[(i + 1) % first.points.length];
+    final midpoint = ParkingPoint(
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+    );
+    if (strictlyInside(midpoint, second)) return true;
+  }
+  for (var i = 0; i < second.points.length; i++) {
+    final a = second.points[i];
+    final b = second.points[(i + 1) % second.points.length];
+    final midpoint = ParkingPoint(
+      x: (a.x + b.x) / 2,
+      y: (a.y + b.y) / 2,
+    );
+    if (strictlyInside(midpoint, first)) return true;
+  }
   for (var i = 0; i < first.points.length; i++) {
     final a = first.points[i];
     final b = first.points[(i + 1) % first.points.length];
