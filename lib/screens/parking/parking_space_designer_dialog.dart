@@ -1369,7 +1369,7 @@ class _ParkingSpaceDesignerDialogState
                     ),
                   );
                 },
-                child: const Text('Prévisualiser et créer'),
+                child: const Text('Créer le réseau'),
               ),
             ],
           ),
