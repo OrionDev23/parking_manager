@@ -171,13 +171,17 @@ class _ParkingZoneBoundaryEditorDialogState
       if (a.length != b.length) return false;
       for (var i = 0; i < a.length; i++) {
         if ((a[i].x - b[i].x).abs() > 1e-9 ||
-            (a[i].y - b[i].y).abs() > 1e-9) return false;
+            (a[i].y - b[i].y).abs() > 1e-9) {
+          return false;
+        }
       }
       return true;
     }
     if (!samePoints(first.points, second.points) ||
         first.zones.length != second.zones.length ||
-        first.spaces.length != second.spaces.length) return false;
+        first.spaces.length != second.spaces.length) {
+      return false;
+    }
     final zonesById = {for (final zone in first.zones) zone.id: zone};
     for (final zone in second.zones) {
       if (zonesById[zone.id]?.toJson().toString() != zone.toJson().toString()) return false;
@@ -1221,7 +1225,9 @@ class _ParkingZoneBoundaryEditorDialogState
       if (zone.id == source.id ||
           zone.parkingLotId != source.parkingLotId ||
           zone.boundary == null ||
-          source.boundary == null) continue;
+          source.boundary == null) {
+        continue;
+      }
       try {
         mergeAdjacentParkingPolygons(source.boundary!, zone.boundary!);
         candidates.add(zone);
