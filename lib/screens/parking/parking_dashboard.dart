@@ -474,6 +474,11 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         changedZones.add(zone);
       }
     }
+    final resultZoneIds = result.zones.map((zone) => zone.id).toSet();
+    final deletedZoneIds = data.zones
+        .where((zone) => !resultZoneIds.contains(zone.id))
+        .map((zone) => zone.id)
+        .toList(growable: false);
 
     final originalSpacesById = {
       for (final space in data.spaces) space.id: space,
@@ -486,12 +491,15 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         changedSpaces.add(space);
       }
     }
-    if (changedZones.isEmpty && changedSpaces.isEmpty) return;
+    if (changedZones.isEmpty &&
+        changedSpaces.isEmpty &&
+        deletedZoneIds.isEmpty) return;
 
     try {
       await services.local.upsertZonesAndSpaces(
         zones: changedZones,
         spaces: changedSpaces,
+        deleteZoneIds: deletedZoneIds,
       );
       if (!mounted) return;
       if (changedSpaces.isNotEmpty) {
@@ -503,7 +511,7 @@ class _ParkingDashboardState extends State<ParkingDashboard> {
         builder: (context, close) => InfoBar(
           title: const Text('Plan du parking enregistré'),
           content: Text(
-            '${changedZones.length} zone(s) et ${changedSpaces.length} place(s) enregistrée(s). Les modifications géométriques ont été validées dans une transaction unique.',
+            '${changedZones.length} zone(s) modifiée(s), ${deletedZoneIds.length} supprimée(s) et ${changedSpaces.length} place(s) modifiée(s). Toutes les opérations ont été validées dans une transaction unique.',
           ),
           severity: InfoBarSeverity.success,
         ),
