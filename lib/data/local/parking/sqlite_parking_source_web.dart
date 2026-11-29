@@ -54,6 +54,11 @@ class SqliteParkingSource implements LocalParkingSource {
   Future<ParkingZone?> getZone(String id) async => throw _unsupported();
   @override
   Future<void> upsertZone(ParkingZone zone) async => throw _unsupported();
+  @override
+  Future<void> upsertZonesAndSpaces({
+    required List<ParkingZone> zones,
+    required List<ParkingSpace> spaces,
+  }) async => throw _unsupported();
 
   @override
   Future<List<ParkingSpace>> getSpaces(String parkingZoneId) async =>
