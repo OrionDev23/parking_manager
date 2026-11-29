@@ -9,6 +9,7 @@ import '../../domain/parking/parking_designer_constraints.dart';
 import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 import '../../domain/parking/parking_selection_geometry.dart';
+import '../../domain/parking/parking_space_arrangement.dart';
 
 enum _DesignerMode { select, addRectangle, addPolygon, hand, copy }
 enum _DragKind { none, move, resize, vertex, create, pan, copy, selectionWindow }
@@ -337,6 +338,14 @@ class _ParkingSpaceDesignerDialogState
       return KeyEventResult.handled;
     }
     if(control && key==LogicalKeyboardKey.keyY) {_redo();return KeyEventResult.handled;}
+    if (control && shift && key == LogicalKeyboardKey.keyD) {
+      _showLinearArrayDialog();
+      return KeyEventResult.handled;
+    }
+    if (control && shift && key == LogicalKeyboardKey.keyA) {
+      _showSpaceArrangementDialog();
+      return KeyEventResult.handled;
+    }
     if(control && key==LogicalKeyboardKey.keyD) {
       _setMode(_DesignerMode.copy,'Copie continue : fais glisser une place pour en créer une copie.');
       return KeyEventResult.handled;
@@ -735,7 +744,7 @@ class _ParkingSpaceDesignerDialogState
         (_polygonArea(a) - _polygonArea(b)).abs() <= areaEpsilon;
   }
 
-  bool _isSpaceValid(ParkingSpace candidate, {bool checkOverlap = true, Set<String> ignoredSpaceIds = const {}}) {
+  bool _isSpaceValid(ParkingSpace candidate, {bool checkOverlap = true, Set<String> ignoredSpaceIds = const {}, Iterable<ParkingSpace>? againstSpaces}) {
     try {
       candidate.validate();
       final footprint = _spacePoints(candidate);
@@ -769,7 +778,7 @@ class _ParkingSpaceDesignerDialogState
         }
       }
       if (checkOverlap) {
-        for (final other in _spaces) {
+        for (final other in againstSpaces ?? _spaces) {
           if (other.id == candidate.id || ignoredSpaceIds.contains(other.id)) continue;
           if (_polygonsOverlap(footprint, _spacePoints(other))) {
             _error = 'Cette place chevauche ${other.code}.';
@@ -1173,12 +1182,12 @@ class _ParkingSpaceDesignerDialogState
     });
   }
 
-  String _nextSpaceCode(ParkingZone zone) {
+  String _nextSpaceCode(ParkingZone zone, {Iterable<ParkingSpace>? existingSpaces}) {
     final prefixValue = '${zone.code}-';
     final prefix = prefixValue.length > 35
         ? prefixValue.substring(0, 35)
         : prefixValue;
-    final existing = _spaces
+    final existing = (existingSpaces ?? _spaces)
         .where((space) => space.parkingZoneId == zone.id)
         .map((space) => space.code.toLowerCase())
         .toSet();
@@ -1189,25 +1198,27 @@ class _ParkingSpaceDesignerDialogState
     throw StateError('Impossible de générer un code de place disponible.');
   }
 
-  String _nextSpaceId() {
+  String _nextSpaceId({Iterable<ParkingSpace>? existingSpaces}) {
     final timestamp=DateTime.now().microsecondsSinceEpoch;
     var candidate='space_$timestamp';
     var suffix=0;
-    while(_spaces.any((space)=>space.id==candidate)) {
+    final occupied = existingSpaces ?? _spaces;
+    while(occupied.any((space)=>space.id==candidate)) {
       suffix++;candidate='space_${timestamp}_$suffix';
     }
     return candidate;
   }
 
-  ParkingSpace _duplicateSpace(ParkingSpace source) {
+  ParkingSpace _duplicateSpace(ParkingSpace source, {List<ParkingSpace>? existingSpaces}) {
+    final existing = existingSpaces ?? _spaces;
     final zone=widget.zones.firstWhere((item)=>item.id==source.parkingZoneId);
     final now=DateTime.now().toUtc();
-    final order=_spaces.where((space)=>space.parkingZoneId==zone.id).fold<int>(
+    final order=existing.where((space)=>space.parkingZoneId==zone.id).fold<int>(
       -1,(current,space)=>current>space.sortOrder?current:space.sortOrder,
     )+1;
     return ParkingSpace(
-      id:_nextSpaceId(),companyId:source.companyId,parkingZoneId:source.parkingZoneId,
-      code:_nextSpaceCode(zone),type:source.type,status:ParkingSpaceStatus.active,
+      id:_nextSpaceId(existingSpaces: existing),companyId:source.companyId,parkingZoneId:source.parkingZoneId,
+      code:_nextSpaceCode(zone, existingSpaces: existing),type:source.type,status:ParkingSpaceStatus.active,
       shape:source.shape,rectangle:source.rectangle,polygon:source.polygon,
       rowCode:source.rowCode,sortOrder:order,
       maxLengthMm:source.maxLengthMm,maxWidthMm:source.maxWidthMm,
@@ -1252,6 +1263,317 @@ class _ParkingSpaceDesignerDialogState
       createdAt: now,
       updatedAt: now,
     );
+  }
+
+  List<ParkingSpace> _selectedSpacesInOrder() {
+    return _spaces
+        .where((space) => _selectedSpaceIds.contains(space.id))
+        .toList(growable: false);
+  }
+
+  Future<void> _showLinearArrayDialog() async {
+    final sources = _selectedSpacesInOrder();
+    if (sources.isEmpty) return;
+
+    final countController = TextEditingController(text: '3');
+    final spacingController = TextEditingController(
+      text: (widget.layout.gridStepM * 4).toStringAsFixed(2),
+    );
+    final angleController = TextEditingController(text: '0');
+    String? validationMessage;
+    _LinearArraySettings? settings;
+    try {
+      settings = await showDialog<_LinearArraySettings>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => ContentDialog(
+            title: const Text('Réseau linéaire de places'),
+            content: SizedBox(
+              width: 390,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('${sources.length} place(s) source — ${sources.length} × N nouvelles places'),
+                  const SizedBox(height: 10),
+                  const Text('Nombre de rangées de copies supplémentaires (1 à 100)'),
+                  const SizedBox(height: 5),
+                  TextBox(
+                    controller: countController,
+                    placeholder: '3',
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Espacement entre chaque rangée (mètres)'),
+                  const SizedBox(height: 5),
+                  TextBox(
+                    controller: spacingController,
+                    placeholder: '2.50',
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Angle du réseau (degrés, 0 = droite, 90 = haut)'),
+                  const SizedBox(height: 5),
+                  TextBox(
+                    controller: angleController,
+                    placeholder: '0',
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Les copies seront créées actives, avec de nouveaux codes. '
+                    'Les affectations des véhicules ne sont jamais copiées.',
+                    style: TextStyle(
+                      color: widget.mutedColor,
+                      fontSize: 11,
+                    ),
+                  ),
+                  if (validationMessage != null) ...[
+                    const SizedBox(height: 8),
+                    InfoBar(
+                      title: const Text('Paramètres invalides'),
+                      content: Text(validationMessage!),
+                      severity: InfoBarSeverity.warning,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              Button(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Annuler'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final count = int.tryParse(countController.text.trim());
+                  final spacing = double.tryParse(
+                    spacingController.text.trim().replaceAll(',', '.'),
+                  );
+                  final angle = double.tryParse(
+                    angleController.text.trim().replaceAll(',', '.'),
+                  );
+                  if (count == null || count < 1 || count > 100 ||
+                      spacing == null || !spacing.isFinite || spacing <= 0 ||
+                      angle == null || !angle.isFinite ||
+                      sources.length * count > 2000) {
+                    setDialogState(() {
+                      validationMessage =
+                          'Utilise 1 à 100 copies, un espacement positif, un angle valide et 2 000 places générées au maximum.';
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(
+                    _LinearArraySettings(
+                      copies: count,
+                      spacingM: spacing,
+                      angleDegrees: angle,
+                    ),
+                  );
+                },
+                child: const Text('Prévisualiser et créer'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      countController.dispose();
+      spacingController.dispose();
+      angleController.dispose();
+    }
+    if (settings == null || !mounted) return;
+
+    final radians = settings.angleDegrees * math.pi / 180;
+    final deltaX = settings.spacingM * math.cos(radians);
+    final deltaY = settings.spacingM * math.sin(radians);
+    final stagedSpaces = List<ParkingSpace>.of(_spaces);
+    final now = DateTime.now().toUtc();
+    try {
+      final candidates = buildParkingSpaceLinearArray(
+        sourceSpaces: sources,
+        copies: settings.copies,
+        deltaX: deltaX,
+        deltaY: deltaY,
+        updatedAt: now,
+        cloneFactory: (source, copyIndex) {
+          final clone = _duplicateSpace(
+            source,
+            existingSpaces: stagedSpaces,
+          );
+          stagedSpaces.add(clone);
+          return clone;
+        },
+      );
+
+      final validationPool = List<ParkingSpace>.of(_spaces);
+      for (final candidate in candidates) {
+        if (!_isSpaceValid(
+          candidate,
+          againstSpaces: validationPool,
+        )) {
+          final reason = _error ?? 'Géométrie invalide.';
+          setState(() => _error =
+              'Réseau annulé en totalité : ${candidate.code} — $reason');
+          return;
+        }
+        validationPool.add(candidate);
+      }
+
+      final before = _captureSnapshot();
+      final newIds = candidates.map((space) => space.id).toSet();
+      setState(() {
+        _spaces = [..._spaces, ...candidates];
+        _selectedSpaceIds = newIds;
+        _selectedSpaceId =
+            candidates.isEmpty ? null : candidates.last.id;
+        _mode = _DesignerMode.select;
+        _error = null;
+        _notice =
+            'Réseau créé : ${candidates.length} nouvelles places, ${settings.copies} copie(s) par source.';
+      });
+      _pushHistory(before);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Réseau annulé : $error');
+      }
+    }
+  }
+
+  Future<void> _showSpaceArrangementDialog() async {
+    final selected = _selectedSpacesInOrder();
+    if (selected.length < 2) return;
+    String operation = 'alignLeft';
+    final distributeEnabled = selected.length >= 3;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => ContentDialog(
+          title: const Text('Alignement et distribution'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Choisis une opération géométrique :'),
+                const SizedBox(height: 8),
+                ComboBox<String>(
+                  value: operation,
+                  isExpanded: true,
+                  items: const [
+                    ComboBoxItem(
+                      value: 'alignLeft',
+                      child: Text('Aligner les bords gauches'),
+                    ),
+                    ComboBoxItem(
+                      value: 'alignRight',
+                      child: Text('Aligner les bords droits'),
+                    ),
+                    ComboBoxItem(
+                      value: 'alignTop',
+                      child: Text('Aligner les bords supérieurs'),
+                    ),
+                    ComboBoxItem(
+                      value: 'alignBottom',
+                      child: Text('Aligner les bords inférieurs'),
+                    ),
+                    ComboBoxItem(
+                      value: 'centerX',
+                      child: Text('Centrer sur le même axe X'),
+                    ),
+                    ComboBoxItem(
+                      value: 'centerY',
+                      child: Text('Centrer sur le même axe Y'),
+                    ),
+                    ComboBoxItem(
+                      value: 'distributeH',
+                      child: Text('Distribution horizontale — intervalles égaux'),
+                    ),
+                    ComboBoxItem(
+                      value: 'distributeV',
+                      child: Text('Distribution verticale — intervalles égaux'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setDialogState(() => operation = value);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  distributeEnabled
+                      ? 'Les dimensions et rotations sont conservées.'
+                      : 'La distribution nécessite au moins trois places.',
+                  style: TextStyle(color: widget.mutedColor, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            Button(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: !distributeEnabled &&
+                      (operation == 'distributeH' || operation == 'distributeV')
+                  ? null
+                  : () => Navigator.of(dialogContext).pop(operation),
+              child: const Text('Appliquer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+
+    try {
+      final now = DateTime.now().toUtc();
+      final arranged = switch (chosen) {
+        'alignLeft' => alignParkingSpaces(
+            selected, ParkingSpaceAlignment.left, updatedAt: now),
+        'alignRight' => alignParkingSpaces(
+            selected, ParkingSpaceAlignment.right, updatedAt: now),
+        'alignTop' => alignParkingSpaces(
+            selected, ParkingSpaceAlignment.top, updatedAt: now),
+        'alignBottom' => alignParkingSpaces(
+            selected, ParkingSpaceAlignment.bottom, updatedAt: now),
+        'centerX' => alignParkingSpaces(
+            selected, ParkingSpaceAlignment.centerX, updatedAt: now),
+        'centerY' => alignParkingSpaces(
+            selected, ParkingSpaceAlignment.centerY, updatedAt: now),
+        'distributeH' => distributeParkingSpaces(
+            selected, ParkingSpaceDistributionAxis.horizontal, updatedAt: now),
+        'distributeV' => distributeParkingSpaces(
+            selected, ParkingSpaceDistributionAxis.vertical, updatedAt: now),
+        _ => throw StateError('Unknown space arrangement operation.'),
+      };
+
+      final replacements = {
+        for (final space in arranged) space.id: space,
+      };
+      final candidateSpaces = [
+        for (final space in _spaces) replacements[space.id] ?? space,
+      ];
+      for (final candidate in arranged) {
+        if (!_isSpaceValid(candidate, againstSpaces: candidateSpaces)) {
+          final reason = _error ?? 'Géométrie invalide.';
+          setState(() => _error =
+              'Opération annulée en totalité : ${candidate.code} — $reason');
+          return;
+        }
+      }
+      final before = _captureSnapshot();
+      setState(() {
+        _spaces = candidateSpaces;
+        _error = null;
+        _notice = switch (chosen) {
+          'distributeH' => '${arranged.length} places réparties horizontalement.',
+          'distributeV' => '${arranged.length} places réparties verticalement.',
+          _ => '${arranged.length} places alignées.',
+        };
+      });
+      _pushHistory(before);
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Alignement impossible : $error');
+    }
   }
 
   void _finishPolygon() {
@@ -1583,6 +1905,16 @@ class _ParkingSpaceDesignerDialogState
           child:Text('Grille F7 ${_showGrid?"ON":"OFF"}')),
         Button(onPressed:()=>_setMode(_DesignerMode.copy,'Copie continue : fais glisser une place pour créer une copie.'),
           child:const Text('Copie continue Ctrl+D')),
+        Button(
+          onPressed: _selectedSpaceIds.isEmpty ? null : _showLinearArrayDialog,
+          child: const Text('Réseau places Ctrl+Maj+D'),
+        ),
+        Button(
+          onPressed: _selectedSpaceIds.length < 2
+              ? null
+              : _showSpaceArrangementDialog,
+          child: const Text('Aligner / distribuer Ctrl+Maj+A'),
+        ),
         FilledButton(
           onPressed: widget.zones.isEmpty
               ? null
@@ -1894,6 +2226,18 @@ class _ParkingSpaceDesignerDialogState
       ),
     );
   }
+}
+
+class _LinearArraySettings {
+  final int copies;
+  final double spacingM;
+  final double angleDegrees;
+
+  const _LinearArraySettings({
+    required this.copies,
+    required this.spacingM,
+    required this.angleDegrees,
+  });
 }
 
 class _ParkingDesignerSnapshot {
