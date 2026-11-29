@@ -32,6 +32,13 @@ abstract interface class LocalParkingSource {
   Future<ParkingZone?> getZone(String id);
   Future<void> upsertZone(ParkingZone zone);
 
+  /// Persists zone boundaries and related space edits in one SQLite
+  /// transaction. If any zone would exclude a final space, nothing is written.
+  Future<void> upsertZonesAndSpaces({
+    required List<ParkingZone> zones,
+    required List<ParkingSpace> spaces,
+  });
+
   Future<List<ParkingSpace>> getSpaces(String parkingZoneId);
   Future<ParkingSpace?> getSpace(String id);
   Future<void> upsertSpace(ParkingSpace space);
