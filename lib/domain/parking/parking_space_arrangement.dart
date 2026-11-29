@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'parking_geometry.dart';
 import 'parking_models.dart';
 
 enum ParkingSpaceAlignment {
