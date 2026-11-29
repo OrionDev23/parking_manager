@@ -1,7 +1,7 @@
 import 'parking_canvas_document.dart';
 import 'parking_geometry.dart';
 
-enum ParkingCanvasTool {
+enum ParkingCanvasAlignment { left, centerX, right, bottom, centerY, top }\n\nenum ParkingCanvasTool {
   select,
   hand,
   rectangle,
@@ -300,6 +300,127 @@ class ParkingCanvasEditorController {
       for (final layer in _document.layers)
         selectedLayers[layer.id] ?? layer,
     ];
+    _commit(_document.copyWith(layers: nextLayers));
+  }
+
+  void alignSelection(ParkingCanvasAlignment alignment) {
+    final selected = _selectedObjectsInDocument();
+    if (selected.length < 2) return;
+    final bounds = selected.map((object) => object.bounds).toList();
+    final minX = bounds.map((value) => value.minX).reduce((a, b) => a < b ? a : b);
+    final maxX = bounds.map((value) => value.maxX).reduce((a, b) => a > b ? a : b);
+    final minY = bounds.map((value) => value.minY).reduce((a, b) => a < b ? a : b);
+    final maxY = bounds.map((value) => value.maxY).reduce((a, b) => a > b ? a : b);
+    final targetX = switch (alignment) {
+      ParkingCanvasAlignment.left => minX,
+      ParkingCanvasAlignment.centerX => (minX + maxX) / 2,
+      ParkingCanvasAlignment.right => maxX,
+      _ => null,
+    };
+    final targetY = switch (alignment) {
+      ParkingCanvasAlignment.bottom => minY,
+      ParkingCanvasAlignment.centerY => (minY + maxY) / 2,
+      ParkingCanvasAlignment.top => maxY,
+      _ => null,
+    };
+    final translations = <String, ParkingPoint>{};
+    for (var index = 0; index < selected.length; index++) {
+      final object = selected[index];
+      final box = bounds[index];
+      final dx = targetX == null ? 0.0 : switch (alignment) {
+        ParkingCanvasAlignment.left => targetX - box.minX,
+        ParkingCanvasAlignment.centerX => targetX - (box.minX + box.maxX) / 2,
+        ParkingCanvasAlignment.right => targetX - box.maxX,
+        _ => 0.0,
+      };
+      final dy = targetY == null ? 0.0 : switch (alignment) {
+        ParkingCanvasAlignment.bottom => targetY - box.minY,
+        ParkingCanvasAlignment.centerY => targetY - (box.minY + box.maxY) / 2,
+        ParkingCanvasAlignment.top => targetY - box.maxY,
+        _ => 0.0,
+      };
+      translations[object.id] = ParkingPoint(x: dx, y: dy);
+    }
+    _translateObjects(translations);
+  }
+
+  void distributeSelection({required bool horizontally}) {
+    final selected = _selectedObjectsInDocument();
+    if (selected.length < 3) return;
+    final sorted = [...selected]..sort((a, b) {
+      final first = a.bounds;
+      final second = b.bounds;
+      final firstCenter = horizontally
+          ? (first.minX + first.maxX) / 2
+          : (first.minY + first.maxY) / 2;
+      final secondCenter = horizontally
+          ? (second.minX + second.maxX) / 2
+          : (second.minY + second.maxY) / 2;
+      return firstCenter.compareTo(secondCenter);
+    });
+    final firstBounds = sorted.first.bounds;
+    final lastBounds = sorted.last.bounds;
+    final start = horizontally
+        ? (firstBounds.minX + firstBounds.maxX) / 2
+        : (firstBounds.minY + firstBounds.maxY) / 2;
+    final end = horizontally
+        ? (lastBounds.minX + lastBounds.maxX) / 2
+        : (lastBounds.minY + lastBounds.maxY) / 2;
+    final interval = (end - start) / (sorted.length - 1);
+    final translations = <String, ParkingPoint>{};
+    for (var index = 1; index < sorted.length - 1; index++) {
+      final object = sorted[index];
+      final box = object.bounds;
+      final current = horizontally
+          ? (box.minX + box.maxX) / 2
+          : (box.minY + box.maxY) / 2;
+      final delta = start + interval * index - current;
+      translations[object.id] = ParkingPoint(
+        x: horizontally ? delta : 0,
+        y: horizontally ? 0 : delta,
+      );
+    }
+    _translateObjects(translations);
+  }
+
+  List<ParkingCanvasObject> _selectedObjectsInDocument() {
+    final selected = <ParkingCanvasObject>[];
+    for (final layer in _document.layers) {
+      for (final object in layer.objects) {
+        if (_selectedObjectIds.contains(object.id)) {
+          if (layer.locked || object.locked) {
+            throw StateError('A selected canvas object is locked.');
+          }
+          selected.add(object);
+        }
+      }
+    }
+    return selected;
+  }
+
+  void _translateObjects(Map<String, ParkingPoint> translations) {
+    if (translations.isEmpty) return;
+    final nextLayers = <ParkingCanvasLayer>[];
+    for (final layer in _document.layers) {
+      final hasSelection = layer.objects.any(
+        (object) => translations.containsKey(object.id),
+      );
+      if (!hasSelection) {
+        nextLayers.add(layer);
+        continue;
+      }
+      if (layer.locked) throw StateError('A selected canvas layer is locked.');
+      nextLayers.add(layer.copyWith(objects: [
+        for (final object in layer.objects)
+          if (translations.containsKey(object.id))
+            object.translated(
+              translations[object.id]!.x,
+              translations[object.id]!.y,
+            )
+          else
+            object,
+      ]));
+    }
     _commit(_document.copyWith(layers: nextLayers));
   }
 
