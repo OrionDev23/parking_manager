@@ -380,11 +380,11 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onTapUp(TapUpDetails details) {
+    if (_panMode || _spacePanHeld) return;
     if (_drawing) {
       _addDraftPoint(details.localPosition);
       return;
     }
-    if (_panMode || _spacePanHeld) return;
     final size = _canvasSize;
     if (size == null) return;
     final vertex = _hitVertex(details.localPosition, size);
@@ -398,7 +398,9 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onDoubleTapDown(TapDownDetails details) {
-    if (!_drawing) _insertVertex(details.localPosition);
+    if (!_drawing && !_panMode && !_spacePanHeld) {
+      _insertVertex(details.localPosition);
+    }
   }
 
   void _onPanStart(DragStartDetails details) {
@@ -793,7 +795,8 @@ class _ParkingZoneBoundaryEditorDialogState
                       _canvasSize = size;
                       return Listener(
                         onPointerSignal: (signal) {
-                          if (signal is PointerScrollEvent) {
+                          if (signal is PointerScrollEvent &&
+                              signal.scrollDelta.dy != 0) {
                             _zoomAt(
                               signal.localPosition,
                               signal.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1,
