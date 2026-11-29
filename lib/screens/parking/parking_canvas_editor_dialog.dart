@@ -806,6 +806,26 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     }
   }
 
+  void _alignSelection(ParkingCanvasAlignment alignment) {
+    try {
+      _editor.alignSelection(alignment);
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
+  void _distributeSelection({required bool horizontally}) {
+    try {
+      _editor.distributeSelection(horizontally: horizontally);
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
   void _duplicateSelection() {
     try {
       _editor.duplicateSelection(idFactory: (_) => _newId());
@@ -879,6 +899,54 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
               ? null
               : _deleteSelection,
           child: const Text('Supprimer'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 2
+              ? null
+              : () => _alignSelection(ParkingCanvasAlignment.left),
+          child: const Text('Aligner gauche'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 2
+              ? null
+              : () => _alignSelection(ParkingCanvasAlignment.centerX),
+          child: const Text('Centrer X'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 2
+              ? null
+              : () => _alignSelection(ParkingCanvasAlignment.right),
+          child: const Text('Aligner droite'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 2
+              ? null
+              : () => _alignSelection(ParkingCanvasAlignment.bottom),
+          child: const Text('Aligner bas'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 2
+              ? null
+              : () => _alignSelection(ParkingCanvasAlignment.centerY),
+          child: const Text('Centrer Y'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 2
+              ? null
+              : () => _alignSelection(ParkingCanvasAlignment.top),
+          child: const Text('Aligner haut'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 3
+              ? null
+              : () => _distributeSelection(horizontally: true),
+          child: const Text('Distribuer H'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.length < 3
+              ? null
+              : () => _distributeSelection(horizontally: false),
+          child: const Text('Distribuer V'),
         ),
         Checkbox(
           checked: _snapToGrid,
