@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'parking_canvas_document.dart';
 import 'parking_geometry.dart';
 
@@ -383,6 +385,91 @@ class ParkingCanvasEditorController {
       );
     }
     _translateObjects(translations);
+  }
+
+  /// Rotates the complete selection around the center of its combined bounds.
+  void rotateSelection(double degrees) {
+    if (!degrees.isFinite) {
+      throw ArgumentError.value(degrees, 'degrees');
+    }
+    if (degrees.abs() < 1e-9) return;
+    final selected = _selectedObjectsInDocument();
+    if (selected.isEmpty) return;
+    final minX = selected.map((object) => object.bounds.minX)
+        .reduce((a, b) => a < b ? a : b);
+    final maxX = selected.map((object) => object.bounds.maxX)
+        .reduce((a, b) => a > b ? a : b);
+    final minY = selected.map((object) => object.bounds.minY)
+        .reduce((a, b) => a < b ? a : b);
+    final maxY = selected.map((object) => object.bounds.maxY)
+        .reduce((a, b) => a > b ? a : b);
+    final centerX = (minX + maxX) / 2;
+    final centerY = (minY + maxY) / 2;
+    final radians = degrees * math.pi / 180;
+    final cosine = math.cos(radians);
+    final sine = math.sin(radians);
+    final transformed = <String, ParkingCanvasObject>{};
+    for (final object in selected) {
+      transformed[object.id] = object.copyWith(
+        points: [
+          for (final point in object.points)
+            ParkingPoint(
+              x: centerX +
+                  (point.x - centerX) * cosine -
+                  (point.y - centerY) * sine,
+              y: centerY +
+                  (point.x - centerX) * sine +
+                  (point.y - centerY) * cosine,
+            ),
+        ],
+      );
+    }
+    _replaceSelectedGeometries(transformed);
+  }
+
+  /// Mirrors left/right when [horizontal] is true; otherwise mirrors top/bottom.
+  void mirrorSelection({required bool horizontal}) {
+    final selected = _selectedObjectsInDocument();
+    if (selected.isEmpty) return;
+    final minX = selected.map((object) => object.bounds.minX)
+        .reduce((a, b) => a < b ? a : b);
+    final maxX = selected.map((object) => object.bounds.maxX)
+        .reduce((a, b) => a > b ? a : b);
+    final minY = selected.map((object) => object.bounds.minY)
+        .reduce((a, b) => a < b ? a : b);
+    final maxY = selected.map((object) => object.bounds.maxY)
+        .reduce((a, b) => a > b ? a : b);
+    final centerX = (minX + maxX) / 2;
+    final centerY = (minY + maxY) / 2;
+    final transformed = <String, ParkingCanvasObject>{};
+    for (final object in selected) {
+      transformed[object.id] = object.copyWith(
+        points: [
+          for (final point in object.points)
+            ParkingPoint(
+              x: horizontal ? 2 * centerX - point.x : point.x,
+              y: horizontal ? point.y : 2 * centerY - point.y,
+            ),
+        ],
+      );
+    }
+    _replaceSelectedGeometries(transformed);
+  }
+
+  void _replaceSelectedGeometries(
+    Map<String, ParkingCanvasObject> transformed,
+  ) {
+    if (transformed.isEmpty) return;
+    final nextLayers = [
+      for (final layer in _document.layers)
+        layer.objects.any((object) => transformed.containsKey(object.id))
+            ? layer.copyWith(objects: [
+                for (final object in layer.objects)
+                  transformed[object.id] ?? object,
+              ])
+            : layer,
+    ];
+    _commit(_document.copyWith(layers: nextLayers));
   }
 
   List<ParkingCanvasObject> _selectedObjectsInDocument() {

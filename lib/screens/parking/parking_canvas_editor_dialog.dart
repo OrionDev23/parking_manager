@@ -343,6 +343,15 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       return KeyEventResult.handled;
     }
 
+    if (key == LogicalKeyboardKey.keyQ) {
+      _rotateSelection(shift ? -90 : -15);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyE) {
+      _rotateSelection(shift ? 90 : 15);
+      return KeyEventResult.handled;
+    }
+
     switch (key) {
       case LogicalKeyboardKey.escape:
         if (_polygonPoints.isNotEmpty) {
@@ -915,6 +924,26 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     }
   }
 
+  void _rotateSelection(double degrees) {
+    try {
+      _editor.rotateSelection(degrees);
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
+  void _mirrorSelection({required bool horizontal}) {
+    try {
+      _editor.mirrorSelection(horizontal: horizontal);
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
   void _alignSelection(ParkingCanvasAlignment alignment) {
     try {
       _editor.alignSelection(alignment);
@@ -1198,6 +1227,30 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
           child: const Text('Supprimer'),
         ),
         Button(
+          onPressed: _editor.selectedObjectIds.isEmpty
+              ? null
+              : () => _rotateSelection(-15),
+          child: const Text('Rotation −15°'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.isEmpty
+              ? null
+              : () => _rotateSelection(15),
+          child: const Text('Rotation +15°'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.isEmpty
+              ? null
+              : () => _mirrorSelection(horizontal: true),
+          child: const Text('Miroir H'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.isEmpty
+              ? null
+              : () => _mirrorSelection(horizontal: false),
+          child: const Text('Miroir V'),
+        ),
+        Button(
           onPressed: _editor.selectedObjectIds.length < 2
               ? null
               : () => _alignSelection(ParkingCanvasAlignment.left),
@@ -1406,7 +1459,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
               'V Sélection • H Navigation • R Rectangle • P Polygone • '
               'F3 Accrochage objets • F7 Grille • F8 Ortho • F9 Grille magnétique • '
               'Ctrl+D Dupliquer • Ctrl+Maj+D Réseau • Ctrl+M Déplacement • '
-              'Ctrl+Z / Ctrl+Y Annuler / Rétablir • Échap Annuler',
+              'Q/E Rotation • Maj+Q/E 90° • Ctrl+Z / Ctrl+Y Annuler / Rétablir • Échap Annuler',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: FluentTheme.of(context).typography.caption?.copyWith(

@@ -280,6 +280,73 @@ void main() {
       expect(editor.document.layers.first.objects.single.points.first.x, 2);
     });
 
+    test('rotates a selection around its combined metric center', () {
+      final document = ParkingCanvasDocument(layers: [
+        const ParkingCanvasLayer(
+          id: 'layer-circulation',
+          type: ParkingCanvasLayerType.circulation,
+          name: 'Circulation',
+          objects: [
+            ParkingCanvasObject(
+              id: 'line-rotate',
+              type: ParkingCanvasObjectType.line,
+              points: [ParkingPoint(x: 4, y: 3), ParkingPoint(x: 8, y: 3)],
+            ),
+          ],
+        ),
+      ]);
+      final editor = ParkingCanvasEditorController(
+        document: document,
+        widthM: 20,
+        heightM: 12,
+      );
+      editor.selectObjects(['line-rotate']);
+      editor.rotateSelection(90);
+      final points = editor.document.layers.single.objects.single.points;
+      expect(points[0].x, closeTo(6, 1e-9));
+      expect(points[0].y, closeTo(1, 1e-9));
+      expect(points[1].x, closeTo(6, 1e-9));
+      expect(points[1].y, closeTo(5, 1e-9));
+      editor.undo();
+      expect(editor.document.layers.single.objects.single.points.first.x, 4);
+    });
+
+    test('mirrors selected geometry horizontally and vertically', () {
+      final document = ParkingCanvasDocument(layers: [
+        const ParkingCanvasLayer(
+          id: 'layer-circulation',
+          type: ParkingCanvasLayerType.circulation,
+          name: 'Circulation',
+          objects: [
+            ParkingCanvasObject(
+              id: 'line-mirror',
+              type: ParkingCanvasObjectType.line,
+              points: [ParkingPoint(x: 4, y: 3), ParkingPoint(x: 8, y: 5)],
+            ),
+          ],
+        ),
+      ]);
+      final editor = ParkingCanvasEditorController(
+        document: document,
+        widthM: 20,
+        heightM: 12,
+      );
+      editor.selectObjects(['line-mirror']);
+      editor.mirrorSelection(horizontal: true);
+      var points = editor.document.layers.single.objects.single.points;
+      expect(points.first.x, 8);
+      expect(points.first.y, 3);
+      expect(points.last.x, 4);
+      expect(points.last.y, 5);
+
+      editor.mirrorSelection(horizontal: false);
+      points = editor.document.layers.single.objects.single.points;
+      expect(points.first.x, 8);
+      expect(points.first.y, 5);
+      expect(points.last.x, 4);
+      expect(points.last.y, 3);
+    });
+
     test('refuses mutations on locked layers or objects', () {
       final document = ParkingCanvasDocument(
         layers: [
