@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:parc_oto/domain/parking/parking_geometry.dart';
 import 'package:parc_oto/domain/parking/parking_models.dart';
 import 'package:parc_oto/domain/parking/parking_zone_geometry_operations.dart';
 
