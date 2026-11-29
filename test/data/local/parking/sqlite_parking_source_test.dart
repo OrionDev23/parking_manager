@@ -510,6 +510,83 @@ void main() {
       expect((await parking.getSpace('space-002'))!.rectangle!.centerX, 9);
     });
 
+    test('deletes a merged zone only after its spaces are reassigned atomically', () async {
+      await seedConfiguration();
+      final secondZone = ParkingZone(
+        id: 'zone-002',
+        companyId: companyId,
+        parkingLotId: 'lot-001',
+        code: 'B',
+        name: 'Zone B',
+        boundary: ParkingPolygon(points: const [
+          ParkingPoint(x: 40, y: 0),
+          ParkingPoint(x: 70, y: 0),
+          ParkingPoint(x: 70, y: 25),
+          ParkingPoint(x: 40, y: 25),
+        ]),
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+      );
+      await parking.upsertZone(secondZone);
+      await parking.upsertSpace(
+        space(
+          id: 'space-002',
+          parentZoneId: secondZone.id,
+          code: 'B-01',
+          x: 45,
+        ),
+      );
+
+      final mergedZone = ParkingZone(
+        id: 'zone-001',
+        companyId: companyId,
+        parkingLotId: 'lot-001',
+        code: 'A',
+        name: 'Zone A fusionnée',
+        boundary: ParkingPolygon(points: const [
+          ParkingPoint(x: 0, y: 0),
+          ParkingPoint(x: 70, y: 0),
+          ParkingPoint(x: 70, y: 25),
+          ParkingPoint(x: 0, y: 25),
+        ]),
+        createdAt: createdAt,
+        updatedAt: DateTime.utc(2026, 11, 29),
+      );
+
+      await parking.upsertZonesAndSpaces(
+        zones: [mergedZone],
+        spaces: [
+          space(
+            id: 'space-002',
+            parentZoneId: 'zone-001',
+            code: 'B-01',
+            x: 45,
+          ),
+        ],
+        deleteZoneIds: ['zone-002'],
+      );
+
+      expect(await parking.getZone('zone-002'), isNull);
+      expect((await parking.getZone('zone-001'))!.name, 'Zone A fusionnée');
+      expect((await parking.getSpace('space-002'))!.parkingZoneId, 'zone-001');
+    });
+
+    test('refuses to delete a zone while persisted spaces still reference it', () async {
+      await seedConfiguration();
+
+      await expectLater(
+        parking.upsertZonesAndSpaces(
+          zones: const [],
+          spaces: const [],
+          deleteZoneIds: ['zone-001'],
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(await parking.getZone('zone-001'), isNotNull);
+      expect((await parking.getSpace('space-001'))!.parkingZoneId, 'zone-001');
+    });
+
     test('persists site, parking, calibrated plan, zone and spaces', () async {
       await seedConfiguration(withSecondSpace: true);
 
