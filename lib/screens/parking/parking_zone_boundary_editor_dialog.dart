@@ -528,6 +528,9 @@ class _ParkingZoneBoundaryEditorDialogState
       } else {
         setState(() {
           _points = moved;
+          final zoneIndex = _zones.indexWhere((zone) => zone.id == widget.zone.id);
+          _zones = List<ParkingZone>.of(_zones)
+            ..[zoneIndex] = _zoneWithPoints(moved);
           _error = null;
           _notice = 'Sommet ${index + 1} déplacé.';
         });
@@ -560,6 +563,9 @@ class _ParkingZoneBoundaryEditorDialogState
       } else {
         setState(() {
           _points = moved;
+          final zoneIndex = _zones.indexWhere((zone) => zone.id == widget.zone.id);
+          _zones = List<ParkingZone>.of(_zones)
+            ..[zoneIndex] = _zoneWithPoints(moved);
           _error = null;
           _notice = 'Contour de zone déplacé.';
         });
@@ -683,6 +689,12 @@ class _ParkingZoneBoundaryEditorDialogState
           Navigator.of(context).pop();
         }
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyS:
+        if (control && shift) {
+          _startSplit();
+          return KeyEventResult.handled;
+        }
+        break;
       case LogicalKeyboardKey.delete:
       case LogicalKeyboardKey.backspace:
         _removeSelectedVertex();
@@ -1298,6 +1310,27 @@ class _ParkingZoneBoundaryEditorDialogState
       setState(() => _error = 'Dessine un contour avant de continuer.');
       return;
     }
+    try {
+      for (final zone in _zones) {
+        validateParkingZoneBoundary(
+          zone: zone,
+          layout: widget.layout,
+          spaces: _spaces,
+        );
+      }
+      final byId = {for (final zone in _zones) zone.id: zone};
+      for (final space in _spaces) {
+        final zone = byId[space.parkingZoneId];
+        if (zone == null || !parkingSpaceFitsZone(space, zone)) {
+          throw ArgumentError(
+            'La place ${space.code} ne correspond plus à son contour de zone.',
+          );
+        }
+      }
+    } catch (error) {
+      setState(() => _error = error.toString());
+      return;
+    }
     Navigator.of(context).pop(ParkingZoneBoundaryEditorResult(
       zones: List<ParkingZone>.unmodifiable(_zones),
       spaces: List<ParkingSpace>.unmodifiable(_spaces),
@@ -1344,6 +1377,32 @@ class _ParkingZoneBoundaryEditorDialogState
                   Button(
                     onPressed: _selectedVertex == null ? null : _removeSelectedVertex,
                     child: const Text('Supprimer sommet'),
+                  ),
+                  Button(
+                    onPressed: _points.length < 3 || _drawing || _splitMode
+                        ? null
+                        : _showOffsetDialog,
+                    child: const Text('Offset parallèle'),
+                  ),
+                  Button(
+                    onPressed: _points.length < 3 || _drawing || _splitMode
+                        ? null
+                        : _startSplit,
+                    child: Text(
+                      _splitMode ? 'Scission en cours…' : 'Scinder Ctrl+Maj+S',
+                    ),
+                  ),
+                  Button(
+                    onPressed: _points.length < 3 || _drawing || _splitMode
+                        ? null
+                        : _showMergeDialog,
+                    child: const Text('Fusionner une zone'),
+                  ),
+                  Button(
+                    onPressed: _points.length < 3 || _drawing || _splitMode
+                        ? null
+                        : _showDuplicateDialog,
+                    child: const Text('Dupliquer zone'),
                   ),
                   Button(
                     onPressed: _undo.isEmpty ? null : _undoEdit,
@@ -1437,9 +1496,9 @@ class _ParkingZoneBoundaryEditorDialogState
                           size: size,
                           painter: _ParkingZoneBoundaryPainter(
                             layout: widget.layout,
-                            zones: widget.zones,
-                            spaces: widget.spaces,
-                            activeZone: widget.zone,
+                            zones: _zones,
+                            spaces: _spaces,
+                            activeZone: _activeZone,
                             backgroundImage: widget.backgroundImage,
                             backgroundPixelWidth: widget.backgroundPixelWidth,
                             backgroundPixelHeight: widget.backgroundPixelHeight,
@@ -1466,7 +1525,11 @@ class _ParkingZoneBoundaryEditorDialogState
               ),
               const SizedBox(height: 6),
               Text(
-                _drawing
+                _splitMode
+                    ? _splitStart == null
+                        ? 'Scission : clique le premier point de la droite de coupe.'
+                        : 'Scission : clique le second point de la droite de coupe. Échap annule.'
+                    : _drawing
                     ? '${_draft.length} sommet(s) en cours — Entrée pour valider, Échap pour annuler.'
                     : '${_points.length} sommet(s) • Double-clic sur un bord : ajouter • Suppr : retirer • Glisser l’intérieur : déplacer',
                 style: TextStyle(color: widget.mutedColor, fontSize: 11),
