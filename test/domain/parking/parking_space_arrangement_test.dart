@@ -190,7 +190,7 @@ void main() {
           deltaX: 3,
           deltaY: 0,
           cloneFactory: (space, index) => _rect(
-            'same-copy-id',
+            space.id,
             space.rectangle!.centerX,
             space.rectangle!.centerY,
           ),
