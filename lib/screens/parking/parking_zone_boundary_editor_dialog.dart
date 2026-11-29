@@ -623,6 +623,44 @@ class _ParkingZoneBoundaryEditorDialogState
       case LogicalKeyboardKey.f7:
         setState(() => _showGrid = !_showGrid);
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+        if (_panMode || _spacePanHeld) {
+          setState(() => _panOffset += Offset(shift ? 64 : 16, 0));
+          return KeyEventResult.handled;
+        }
+        break;
+      case LogicalKeyboardKey.arrowRight:
+        if (_panMode || _spacePanHeld) {
+          setState(() => _panOffset += Offset(shift ? -64 : -16, 0));
+          return KeyEventResult.handled;
+        }
+        break;
+      case LogicalKeyboardKey.arrowUp:
+        if (_panMode || _spacePanHeld) {
+          setState(() => _panOffset += Offset(0, shift ? 64 : 16));
+          return KeyEventResult.handled;
+        }
+        break;
+      case LogicalKeyboardKey.arrowDown:
+        if (_panMode || _spacePanHeld) {
+          setState(() => _panOffset += Offset(0, shift ? -64 : -16));
+          return KeyEventResult.handled;
+        }
+        break;
+      case LogicalKeyboardKey.equal:
+      case LogicalKeyboardKey.add:
+        _zoomAt(_canvasCenter, 1.2);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.minus:
+        _zoomAt(_canvasCenter, 1 / 1.2);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.digit0:
+      case LogicalKeyboardKey.numpad0:
+        setState(() {
+          _zoom = 1;
+          _panOffset = ui.Offset.zero;
+        });
+        return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
     }
