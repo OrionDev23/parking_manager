@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/services.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 
@@ -14,6 +15,9 @@ class ParkingZoneBoundaryEditorDialog extends StatefulWidget {
   final ParkingZone zone;
   final List<ParkingZone> zones;
   final List<ParkingSpace> spaces;
+  final ui.Image? backgroundImage;
+  final int? backgroundPixelWidth;
+  final int? backgroundPixelHeight;
   final Color primaryColor;
   final Color backgroundColor;
   final Color borderColor;
@@ -26,6 +30,9 @@ class ParkingZoneBoundaryEditorDialog extends StatefulWidget {
     required this.zone,
     required this.zones,
     required this.spaces,
+    this.backgroundImage,
+    this.backgroundPixelWidth,
+    this.backgroundPixelHeight,
     required this.primaryColor,
     required this.backgroundColor,
     required this.borderColor,
@@ -51,6 +58,9 @@ class _ParkingZoneBoundaryEditorDialogState
   bool _snapToGrid = true;
   bool _orthoMode = false;
   bool _showGrid = true;
+  bool _panMode = false;
+  bool _spacePanHeld = false;
+  bool _dragPan = false;
   ParkingPoint? _dragStart;
   List<ParkingPoint>? _dragSource;
   ui.Size? _canvasSize;
@@ -374,6 +384,7 @@ class _ParkingZoneBoundaryEditorDialogState
       _addDraftPoint(details.localPosition);
       return;
     }
+    if (_panMode || _spacePanHeld) return;
     final size = _canvasSize;
     if (size == null) return;
     final vertex = _hitVertex(details.localPosition, size);
@@ -392,6 +403,16 @@ class _ParkingZoneBoundaryEditorDialogState
 
   void _onPanStart(DragStartDetails details) {
     if (_drawing) return;
+    if (_panMode || _spacePanHeld) {
+      setState(() {
+        _dragPan = true;
+        _dragSource = null;
+        _dragStart = null;
+        _dragVertex = null;
+        _dragBoundary = false;
+      });
+      return;
+    }
     final size = _canvasSize;
     if (size == null) return;
     final world = _toWorld(details.localPosition, size);
@@ -408,6 +429,10 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
+    if (_dragPan) {
+      setState(() => _panOffset += details.delta);
+      return;
+    }
     final size = _canvasSize;
     final start = _dragStart;
     final source = _dragSource;
@@ -465,6 +490,10 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onPanEnd(DragEndDetails details) {
+    if (_dragPan) {
+      setState(() => _dragPan = false);
+      return;
+    }
     final source = _dragSource;
     if (source != null && _points.length == source.length &&
         List<int>.generate(_points.length, (i) => i).any(
@@ -483,6 +512,10 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   void _onPanCancel() {
+    if (_dragPan) {
+      setState(() => _dragPan = false);
+      return;
+    }
     final source = _dragSource;
     setState(() {
       if (source != null) _points = List<ParkingPoint>.of(source);
@@ -492,6 +525,13 @@ class _ParkingZoneBoundaryEditorDialogState
       _dragBoundary = false;
       _error = null;
     });
+  }
+
+  ui.Offset get _canvasCenter {
+    final size = _canvasSize;
+    return size == null
+        ? ui.Offset.zero
+        : ui.Offset(size.width / 2, size.height / 2);
   }
 
   void _zoomAt(ui.Offset focalPoint, double factor) {
@@ -515,8 +555,28 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) {
+      if (event.logicalKey == LogicalKeyboardKey.space) {
+        if (_spacePanHeld) setState(() => _spacePanHeld = false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space) {
+      if (!_spacePanHeld) setState(() => _spacePanHeld = true);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyH) {
+      setState(() {
+        _panMode = !_panMode;
+        _notice = _panMode
+            ? 'Navigation active : glisse le plan. H pour revenir à l’édition.'
+            : 'Édition active : sélectionne ou déplace les sommets.';
+      });
+      return KeyEventResult.handled;
+    }
     final control = HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     final shift = HardwareKeyboard.instance.isShiftPressed;
@@ -639,14 +699,19 @@ class _ParkingZoneBoundaryEditorDialogState
                     child: Text('Ortho F8 ${_orthoMode ? "ON" : "OFF"}'),
                   ),
                   Button(
-                    onPressed: () => setState(() => _showGrid = !_showGrid),
-                    child: Text('Afficher grille F7 ${_showGrid ? "ON" : "OFF"}'),
+                    onPressed: () => setState(() {
+                      _panMode = !_panMode;
+                      _notice = _panMode
+                          ? 'Navigation active : glisse le plan. H pour revenir à l’édition.'
+                          : 'Édition active : sélectionne ou déplace les sommets.';
+                    }),
+                    child: Text(_panMode ? 'Édition (H)' : 'Déplacer plan (H)'),
                   ),
                   Button(
                     onPressed: _zoom <= 0.5
                         ? null
                         : () => _zoomAt(
-                              ui.Offset(width / 2, height / 2),
+                              _canvasCenter,
                               1 / 1.25,
                             ),
                     child: const Text('−'),
@@ -656,7 +721,7 @@ class _ParkingZoneBoundaryEditorDialogState
                     onPressed: _zoom >= 8
                         ? null
                         : () => _zoomAt(
-                              ui.Offset(width / 2, height / 2),
+                              _canvasCenter,
                               1.25,
                             ),
                     child: const Text('+'),
@@ -687,7 +752,16 @@ class _ParkingZoneBoundaryEditorDialogState
                         constraints.maxHeight,
                       );
                       _canvasSize = size;
-                      return GestureDetector(
+                      return Listener(
+                        onPointerSignal: (signal) {
+                          if (signal is PointerScrollEvent) {
+                            _zoomAt(
+                              signal.localPosition,
+                              signal.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1,
+                            );
+                          }
+                        },
+                        child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTapUp: _onTapUp,
                         onDoubleTapDown: _onDoubleTapDown,
@@ -702,6 +776,9 @@ class _ParkingZoneBoundaryEditorDialogState
                             zones: widget.zones,
                             spaces: widget.spaces,
                             activeZone: widget.zone,
+                            backgroundImage: widget.backgroundImage,
+                            backgroundPixelWidth: widget.backgroundPixelWidth,
+                            backgroundPixelHeight: widget.backgroundPixelHeight,
                             points: _points,
                             draft: _draft,
                             selectedVertex: _selectedVertex,
@@ -715,6 +792,7 @@ class _ParkingZoneBoundaryEditorDialogState
                             textColor: widget.textColor,
                             mutedColor: widget.mutedColor,
                           ),
+                        ),
                         ),
                       );
                     },
@@ -765,6 +843,9 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
   final List<ParkingZone> zones;
   final List<ParkingSpace> spaces;
   final ParkingZone activeZone;
+  final ui.Image? backgroundImage;
+  final int? backgroundPixelWidth;
+  final int? backgroundPixelHeight;
   final List<ParkingPoint> points;
   final List<ParkingPoint> draft;
   final int? selectedVertex;
@@ -783,6 +864,9 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
     required this.zones,
     required this.spaces,
     required this.activeZone,
+    required this.backgroundImage,
+    required this.backgroundPixelWidth,
+    required this.backgroundPixelHeight,
     required this.points,
     required this.draft,
     required this.selectedVertex,
@@ -864,6 +948,43 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
         ..color = backgroundColor.withValues(alpha: .3)
         ..style = ui.PaintingStyle.fill,
     );
+
+    final image = backgroundImage;
+    final transform = layout.backgroundTransform;
+    if (image != null && transform != null) {
+      final sourceWidth = (backgroundPixelWidth ?? image.width).toDouble();
+      final sourceHeight = (backgroundPixelHeight ?? image.height).toDouble();
+      final centerWorld = transform.imageToWorld(
+        ParkingPoint(x: sourceWidth / 2, y: sourceHeight / 2),
+      );
+      final centerScreen = _screen(centerWorld, size, scale);
+      final metersPerPixel =
+          transform.calibration?.metersPerPixel ?? transform.metersPerPixel;
+      canvas.save();
+      canvas.clipRect(planRect);
+      canvas.translate(centerScreen.dx, centerScreen.dy);
+      canvas.rotate(-transform.rotationDegrees * math.pi / 180);
+      canvas.drawImageRect(
+        image,
+        ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        ui.Rect.fromLTWH(
+          -sourceWidth * metersPerPixel * scale / 2,
+          -sourceHeight * metersPerPixel * scale / 2,
+          sourceWidth * metersPerPixel * scale,
+          sourceHeight * metersPerPixel * scale,
+        ),
+        ui.Paint()
+          ..color = ui.Color.fromARGB(
+            (transform.opacity * 255).round(),
+            255,
+            255,
+            255,
+          )
+          ..filterQuality = ui.FilterQuality.medium,
+      );
+      canvas.restore();
+    }
+
     canvas.drawRect(
       planRect,
       ui.Paint()
@@ -1021,5 +1142,8 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
       oldDelegate.zoom != zoom ||
       oldDelegate.panOffset != panOffset ||
       oldDelegate.primaryColor != primaryColor ||
-      oldDelegate.backgroundColor != backgroundColor;
+      oldDelegate.backgroundColor != backgroundColor ||
+      oldDelegate.backgroundImage != backgroundImage ||
+      oldDelegate.backgroundPixelWidth != backgroundPixelWidth ||
+      oldDelegate.backgroundPixelHeight != backgroundPixelHeight;
 }
