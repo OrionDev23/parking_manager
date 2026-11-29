@@ -160,6 +160,53 @@ void main() {
       );
     });
 
+    test('aligns selected objects by their geometric bounds', () {
+      final document = ParkingCanvasDocument(layers: [
+        const ParkingCanvasLayer(
+          id: 'layer-annotations',
+          type: ParkingCanvasLayerType.annotations,
+          name: 'Annotations',
+          objects: [
+            ParkingCanvasObject(
+              id: 'a', type: ParkingCanvasObjectType.rectangle,
+              points: [ParkingPoint(x: 1, y: 1), ParkingPoint(x: 3, y: 1), ParkingPoint(x: 3, y: 3), ParkingPoint(x: 1, y: 3)],
+            ),
+            ParkingCanvasObject(
+              id: 'b', type: ParkingCanvasObjectType.rectangle,
+              points: [ParkingPoint(x: 6, y: 5), ParkingPoint(x: 8, y: 5), ParkingPoint(x: 8, y: 7), ParkingPoint(x: 6, y: 7)],
+            ),
+          ],
+        ),
+      ]);
+      final editor = ParkingCanvasEditorController(document: document, widthM: 20, heightM: 12);
+      editor.selectObjects(['a', 'b']);
+      editor.alignSelection(ParkingCanvasAlignment.left);
+      final objects = editor.document.layers.single.objects;
+      expect(objects[0].bounds.minX, 1);
+      expect(objects[1].bounds.minX, 1);
+      expect(objects[1].bounds.minY, 5);
+    });
+
+    test('distributes selected objects evenly along their centers', () {
+      final document = ParkingCanvasDocument(layers: [
+        const ParkingCanvasLayer(
+          id: 'layer-annotations',
+          type: ParkingCanvasLayerType.annotations,
+          name: 'Annotations',
+          objects: [
+            ParkingCanvasObject(id: 'a', type: ParkingCanvasObjectType.text, points: [ParkingPoint(x: 1, y: 2)], label: 'A'),
+            ParkingCanvasObject(id: 'b', type: ParkingCanvasObjectType.text, points: [ParkingPoint(x: 4, y: 2)], label: 'B'),
+            ParkingCanvasObject(id: 'c', type: ParkingCanvasObjectType.text, points: [ParkingPoint(x: 10, y: 2)], label: 'C'),
+          ],
+        ),
+      ]);
+      final editor = ParkingCanvasEditorController(document: document, widthM: 20, heightM: 12);
+      editor.selectObjects(['a', 'b', 'c']);
+      editor.distributeSelection(horizontally: true);
+      final points = editor.document.layers.single.objects.map((object) => object.points.single.x).toList();
+      expect(points, [1, 5.5, 10]);
+    });
+
     test('refuses mutations on locked layers or objects', () {
       final document = ParkingCanvasDocument(
         layers: [
