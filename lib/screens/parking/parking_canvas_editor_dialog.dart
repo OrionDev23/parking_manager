@@ -61,6 +61,11 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   bool _showGrid = true;
   bool _spacePanHeld = false;
   bool _draggingSelection = false;
+  bool _draggingWindowSelection = false;
+  bool _windowSelectionAdditive = false;
+  bool? _selectionHorizontalAxis;
+  ParkingPoint? _selectionWindowStartWorld;
+  ParkingPoint? _selectionWindowEndWorld;
   bool _selectionWasMoved = false;
   bool _draggingCamera = false;
   ui.Offset? _lastScreenPosition;
@@ -285,7 +290,11 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       return KeyEventResult.handled;
     }
     if (control && key == LogicalKeyboardKey.keyD) {
-      _duplicateSelection();
+      if (shift) {
+        _showLinearArrayDialog();
+      } else {
+        _duplicateSelection();
+      }
       return KeyEventResult.handled;
     }
 
@@ -452,6 +461,11 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     setState(() {
       _lastScreenPosition = screen;
       _draggingSelection = false;
+      _draggingWindowSelection = false;
+      _windowSelectionAdditive = false;
+      _selectionHorizontalAxis = null;
+      _selectionWindowStartWorld = null;
+      _selectionWindowEndWorld = null;
       _selectionWasMoved = false;
       _draggingCamera = tool == ParkingCanvasTool.hand || _spacePanHeld;
       _draftStart = null;
@@ -460,14 +474,20 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _selectionAppliedDeltaX = 0;
       _selectionAppliedDeltaY = 0;
       if (tool == ParkingCanvasTool.select) {
-        final hit = _hitTest(_toWorld(screen, camera));
+        final worldPoint = _toWorld(screen, camera);
+        final hit = _hitTest(worldPoint);
+        final additive = HardwareKeyboard.instance.isShiftPressed;
         if (hit == null) {
-          _editor.clearSelection();
+          if (!additive) _editor.clearSelection();
+          _draggingWindowSelection = true;
+          _windowSelectionAdditive = additive;
+          _selectionWindowStartWorld = worldPoint;
+          _selectionWindowEndWorld = worldPoint;
         } else {
-          _editor.selectObjects([hit], additive: HardwareKeyboard.instance.isShiftPressed);
+          _editor.selectObjects([hit], additive: additive);
           _editor.beginTransaction();
           _draggingSelection = true;
-          _selectionDragStartWorld = _toWorld(screen, camera);
+          _selectionDragStartWorld = worldPoint;
         }
         _syncSelectedLabel();
       } else if (tool != ParkingCanvasTool.hand &&
@@ -513,6 +533,14 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       return;
     }
 
+    if (_draggingWindowSelection) {
+      setState(() {
+        _selectionWindowEndWorld = _toWorld(screen, camera);
+        _lastScreenPosition = screen;
+      });
+      return;
+    }
+
     if (_draftStart != null) {
       setState(() {
         final target = _toWorld(screen, camera);
@@ -533,9 +561,13 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       var constrainedX = currentWorld.x - dragStart.x;
       var constrainedY = currentWorld.y - dragStart.y;
       if (_orthoMode) {
-        if (constrainedX.abs() >= constrainedY.abs()) {
+        if (_selectionHorizontalAxis == null &&
+            (constrainedX.abs() >= 0.05 || constrainedY.abs() >= 0.05)) {
+          _selectionHorizontalAxis = constrainedX.abs() >= constrainedY.abs();
+        }
+        if (_selectionHorizontalAxis == true) {
           constrainedY = 0;
-        } else {
+        } else if (_selectionHorizontalAxis == false) {
           constrainedX = 0;
         }
       }
@@ -561,6 +593,27 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
+    if (_draggingWindowSelection) {
+      final start = _selectionWindowStartWorld;
+      final end = _selectionWindowEndWorld;
+      if (start != null && end != null &&
+          (start.x - end.x).abs() > 0.02 &&
+          (start.y - end.y).abs() > 0.02) {
+        try {
+          _editor.selectByWindow(
+            startX: start.x,
+            startY: start.y,
+            endX: end.x,
+            endY: end.y,
+            crossing: end.x < start.x,
+            additive: _windowSelectionAdditive,
+          );
+        } catch (error) {
+          _error = error.toString();
+        }
+        _syncSelectedLabel();
+      }
+    }
     if (_draggingSelection && _selectionWasMoved && _snapToGrid) {
       try {
         _editor.moveSelection(
@@ -582,6 +635,10 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _draftStart = null;
       _draftEnd = null;
       _draggingSelection = false;
+      _draggingWindowSelection = false;
+      _selectionWindowStartWorld = null;
+      _selectionWindowEndWorld = null;
+      _selectionHorizontalAxis = null;
       _selectionWasMoved = false;
       _draggingCamera = false;
       _lastScreenPosition = null;
@@ -826,6 +883,104 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     }
   }
 
+  Future<void> _showLinearArrayDialog() async {
+    if (_editor.selectedObjectIds.isEmpty) return;
+    final countController = TextEditingController(text: '5');
+    final spacingController = TextEditingController(
+      text: (widget.layout.gridStepM * 4).toStringAsFixed(2),
+    );
+    final angleController = TextEditingController(text: '0');
+    String? validationError;
+    _LinearArraySettings? settings;
+    try {
+      settings = await showDialog<_LinearArraySettings>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => ContentDialog(
+            title: const Text('Répétition linéaire'),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Nombre de copies supplémentaires (1 à 100)'),
+                  const SizedBox(height: 5),
+                  TextBox(controller: countController, placeholder: '5'),
+                  const SizedBox(height: 10),
+                  const Text('Espacement entre les copies (mètres)'),
+                  const SizedBox(height: 5),
+                  TextBox(controller: spacingController, placeholder: '2.50'),
+                  const SizedBox(height: 10),
+                  const Text('Angle du déplacement (degrés)'),
+                  const SizedBox(height: 5),
+                  TextBox(controller: angleController, placeholder: '0'),
+                  if (validationError != null) ...[
+                    const SizedBox(height: 8),
+                    InfoBar(
+                      title: const Text('Paramètres invalides'),
+                      content: Text(validationError!),
+                      severity: InfoBarSeverity.warning,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              Button(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Annuler'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final count = int.tryParse(countController.text.trim());
+                  final spacing = double.tryParse(spacingController.text.trim());
+                  final angle = double.tryParse(angleController.text.trim());
+                  if (count == null || count < 1 || count > 100 ||
+                      spacing == null || !spacing.isFinite || spacing <= 0 ||
+                      angle == null || !angle.isFinite) {
+                    setDialogState(() {
+                      validationError = 'Saisis un nombre de copies entre 1 et 100, un espacement positif et un angle valide.';
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(
+                    _LinearArraySettings(
+                      copies: count,
+                      spacingM: spacing,
+                      angleDegrees: angle,
+                    ),
+                  );
+                },
+                child: const Text('Créer les copies'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      countController.dispose();
+      spacingController.dispose();
+      angleController.dispose();
+    }
+    if (settings == null || !mounted) return;
+    final radians = settings.angleDegrees * math.pi / 180;
+    final dx = settings.spacingM * math.cos(radians);
+    final dy = settings.spacingM * math.sin(radians);
+    try {
+      _editor.linearArraySelection(
+        copies: settings.copies,
+        deltaX: dx,
+        deltaY: dy,
+        idFactory: (sourceId, copyIndex) => _newId(),
+      );
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
   void _duplicateSelection() {
     try {
       _editor.duplicateSelection(idFactory: (_) => _newId());
@@ -893,6 +1048,12 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
               ? null
               : _duplicateSelection,
           child: const Text('Dupliquer'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.isEmpty
+              ? null
+              : _showLinearArrayDialog,
+          child: const Text('Réseau linéaire'),
         ),
         Button(
           onPressed: _editor.selectedObjectIds.isEmpty
@@ -1147,6 +1308,11 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
                               draftStart: _draftStart,
                               draftEnd: _draftEnd,
                               polygonPoints: _polygonPoints,
+                              selectionWindowStart: _selectionWindowStartWorld,
+                              selectionWindowEnd: _selectionWindowEndWorld,
+                              selectionWindowCrossing:
+                                  (_selectionWindowEndWorld?.x ?? 0) <
+                                      (_selectionWindowStartWorld?.x ?? 0),
                               selectedObjectIds: _editor.selectedObjectIds,
                               showGrid: _showGrid,
                               primaryColor: widget.primaryColor,
@@ -1252,6 +1418,18 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   }
 }
 
+class _LinearArraySettings {
+  final int copies;
+  final double spacingM;
+  final double angleDegrees;
+
+  const _LinearArraySettings({
+    required this.copies,
+    required this.spacingM,
+    required this.angleDegrees,
+  });
+}
+
 class _ParkingCanvasEditorPainter extends CustomPainter {
   final ParkingLayout layout;
   final ParkingCanvasDocument document;
@@ -1264,6 +1442,9 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
   final ParkingPoint? draftStart;
   final ParkingPoint? draftEnd;
   final List<ParkingPoint> polygonPoints;
+  final ParkingPoint? selectionWindowStart;
+  final ParkingPoint? selectionWindowEnd;
+  final bool selectionWindowCrossing;
   final Set<String> selectedObjectIds;
   final bool showGrid;
   final Color primaryColor;
@@ -1284,6 +1465,9 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
     required this.draftStart,
     required this.draftEnd,
     required this.polygonPoints,
+    required this.selectionWindowStart,
+    required this.selectionWindowEnd,
+    required this.selectionWindowCrossing,
     required this.selectedObjectIds,
     required this.showGrid,
     required this.primaryColor,
@@ -1626,6 +1810,32 @@ class _ParkingCanvasEditorPainter extends CustomPainter {
         final position = _screen(point);
         canvas.drawCircle(position, 4, ui.Paint()..color = primaryColor);
       }
+    }
+
+    final windowStart = selectionWindowStart;
+    final windowEnd = selectionWindowEnd;
+    if (windowStart != null && windowEnd != null) {
+      final first = _screen(windowStart);
+      final second = _screen(windowEnd);
+      final rect = ui.Rect.fromPoints(first, second);
+      canvas.drawRect(
+        rect,
+        ui.Paint()
+          ..color = (selectionWindowCrossing
+                  ? const Color(0xFFE0A13A)
+                  : primaryColor)
+              .withValues(alpha: 0.12)
+          ..style = ui.PaintingStyle.fill,
+      );
+      canvas.drawRect(
+        rect,
+        ui.Paint()
+          ..color = selectionWindowCrossing
+              ? const Color(0xFFE0A13A)
+              : primaryColor
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
     }
 
     final start = draftStart;
