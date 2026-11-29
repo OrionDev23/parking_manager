@@ -527,7 +527,6 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     }
 
     if (_draggingSelection && _editor.selectedObjectIds.isNotEmpty) {
-      final previousWorld = _toWorld(previousScreen, camera);
       final currentWorld = _toWorld(screen, camera);
       final dragStart = _selectionDragStartWorld;
       if (dragStart == null) return;
