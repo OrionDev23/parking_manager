@@ -746,6 +746,548 @@ class _ParkingZoneBoundaryEditorDialogState
     return KeyEventResult.ignored;
   }
 
+  String _newZoneId() {
+    final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    var candidate = 'zone_$stamp';
+    var suffix = 1;
+    while (_zones.any((zone) => zone.id == candidate)) {
+      candidate = 'zone_${stamp}_$suffix';
+      suffix++;
+    }
+    if (candidate.length > 36) {
+      throw StateError('Impossible de générer un identifiant de zone valide.');
+    }
+    return candidate;
+  }
+
+  String _nextZoneCode(ParkingZone base) {
+    for (var number = 2; number < 10000; number++) {
+      final suffix = '-$number';
+      final prefixLength = math.min(base.code.length, 40 - suffix.length);
+      final candidate = '${base.code.substring(0, prefixLength)}$suffix';
+      if (!_zones.any((zone) =>
+          zone.parkingLotId == base.parkingLotId &&
+          zone.code.toLowerCase() == candidate.toLowerCase())) {
+        return candidate;
+      }
+    }
+    throw StateError('Aucun code de zone disponible.');
+  }
+
+  ParkingZone _zoneWithBoundary(
+    ParkingZone source,
+    ParkingPolygon boundary, {
+    String? id,
+    String? code,
+    String? name,
+    int? sortOrder,
+  }) =>
+      ParkingZone(
+        id: id ?? source.id,
+        companyId: source.companyId,
+        parkingLotId: source.parkingLotId,
+        code: code ?? source.code,
+        name: name ?? source.name,
+        type: source.type,
+        status: source.status,
+        boundary: boundary,
+        sortOrder: sortOrder ?? source.sortOrder,
+        colorToken: source.colorToken,
+        createdAt: source.createdAt,
+        updatedAt: DateTime.now().toUtc(),
+      );
+
+  ParkingSpace _spaceInZone(ParkingSpace space, String zoneId) {
+    final json = Map<String, dynamic>.from(space.toJson());
+    json['parkingZoneId'] = zoneId;
+    json['updatedAt'] = DateTime.now().toUtc().toIso8601String();
+    return ParkingSpace.fromJson(json);
+  }
+
+  void _commitZoneOperation({
+    required List<ParkingZone> zones,
+    required List<ParkingSpace> spaces,
+    required List<ParkingPoint> points,
+    required String notice,
+  }) {
+    try {
+      final zoneIds = <String>{};
+      final zoneCodes = <String>{};
+      final zonesById = <String, ParkingZone>{};
+      for (final zone in zones) {
+        zone.validate();
+        if (zone.companyId != widget.zone.companyId ||
+            zone.parkingLotId != widget.zone.parkingLotId ||
+            !zoneIds.add(zone.id)) {
+          throw ArgumentError(
+            'Les zones doivent appartenir au même parking et avoir des identifiants uniques.',
+          );
+        }
+        final codeKey = '${zone.parkingLotId}:${zone.code.toLowerCase()}';
+        if (!zoneCodes.add(codeKey)) {
+          throw ArgumentError(
+            'Le code ${zone.code} est déjà utilisé dans ce parking.',
+          );
+        }
+        zonesById[zone.id] = zone;
+      }
+
+      for (final space in spaces) {
+        space.validate();
+        final zone = zonesById[space.parkingZoneId];
+        if (zone == null || zone.companyId != space.companyId) {
+          throw ArgumentError(
+            'La place ${space.code} référence une zone absente.',
+          );
+        }
+        if (!parkingSpaceFitsZone(space, zone)) {
+          throw ArgumentError(
+            'La place ${space.code} ne tient pas entièrement dans la zone ${zone.code}.',
+          );
+        }
+      }
+      for (final zone in zones) {
+        validateParkingZoneBoundary(
+          zone: zone,
+          layout: widget.layout,
+          spaces: spaces,
+        );
+      }
+
+      final active = zonesById[widget.zone.id];
+      if (active == null || active.boundary == null) {
+        throw StateError(
+          'La zone active ne peut pas être supprimée de cet éditeur.',
+        );
+      }
+      if (active.boundary!.points.length != points.length) {
+        throw StateError('La géométrie active est incohérente.');
+      }
+      for (var i = 0; i < points.length; i++) {
+        if ((active.boundary!.points[i].x - points[i].x).abs() > 1e-8 ||
+            (active.boundary!.points[i].y - points[i].y).abs() > 1e-8) {
+          throw StateError('La géométrie active est incohérente.');
+        }
+      }
+
+      final before = _captureSnapshot();
+      setState(() {
+        _zones = List<ParkingZone>.of(zones);
+        _spaces = List<ParkingSpace>.of(spaces);
+        _points = List<ParkingPoint>.of(points);
+        _selectedVertex = null;
+        _splitMode = false;
+        _splitStart = null;
+        _error = null;
+        _notice = notice;
+      });
+      _pushUndo(before);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
+  void _startSplit() {
+    if (_points.length < 3) return;
+    setState(() {
+      _drawing = false;
+      _draft = [];
+      _splitMode = true;
+      _splitStart = null;
+      _notice =
+          'Clique deux points pour définir la droite de coupe. Échap annule.';
+      _error = null;
+    });
+  }
+
+  void _addSplitPoint(ui.Offset screen) {
+    final size = _canvasSize;
+    if (size == null) return;
+    final point = _snap(_toWorld(screen, size));
+    final start = _splitStart;
+    if (start == null) {
+      setState(() {
+        _splitStart = point;
+        _notice =
+            'Premier point posé. Clique le second point de la droite de coupe.';
+        _error = null;
+      });
+      return;
+    }
+    _splitZone(start, point);
+  }
+
+  void _splitZone(ParkingPoint start, ParkingPoint end) {
+    try {
+      final source = _activeZone;
+      final boundary = source.boundary;
+      if (boundary == null) {
+        throw StateError('Dessine d’abord le contour de cette zone.');
+      }
+      final parts = splitConvexParkingPolygon(
+        boundary,
+        lineStart: start,
+        lineEnd: end,
+      );
+      final firstZone = _zoneWithBoundary(source, parts[0]);
+      final suffixName = source.name.length > 105
+          ? source.name.substring(0, 105)
+          : source.name;
+      final nextSortOrder = _zones.isEmpty
+          ? 0
+          : _zones.map((zone) => zone.sortOrder)
+                  .reduce((a, b) => a > b ? a : b) +
+              1;
+      final secondZone = _zoneWithBoundary(
+        source,
+        parts[1],
+        id: _newZoneId(),
+        code: _nextZoneCode(source),
+        name: '$suffixName (2)',
+        sortOrder: nextSortOrder,
+      );
+
+      final nextSpaces = <ParkingSpace>[];
+      for (final space in _spaces) {
+        if (space.parkingZoneId != source.id) {
+          nextSpaces.add(space);
+          continue;
+        }
+        final fitsFirst = parkingSpaceFitsZone(space, firstZone);
+        final fitsSecond = parkingSpaceFitsZone(space, secondZone);
+        if (!fitsFirst && !fitsSecond) {
+          throw ArgumentError(
+            'La place ${space.code} est traversée par la coupe. Déplace-la avant de scinder la zone.',
+          );
+        }
+        nextSpaces.add(
+          fitsSecond && !fitsFirst
+              ? _spaceInZone(space, secondZone.id)
+              : space,
+        );
+      }
+
+      final nextZones = List<ParkingZone>.of(_zones);
+      final index = nextZones.indexWhere((zone) => zone.id == source.id);
+      nextZones[index] = firstZone;
+      nextZones.add(secondZone);
+      _commitZoneOperation(
+        zones: nextZones,
+        spaces: nextSpaces,
+        points: parts.first.points,
+        notice: 'Zone scindée en ${firstZone.code} et ${secondZone.code}.',
+      );
+    } catch (error) {
+      setState(() {
+        _splitMode = false;
+        _splitStart = null;
+        _error = error.toString();
+      });
+    }
+  }
+
+  Future<void> _showOffsetDialog() async {
+    if (_points.length < 3) return;
+    final controller = TextEditingController(text: '1.00');
+    String? dialogError;
+    final distance = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => ContentDialog(
+          title: const Text('Décalage parallèle du contour'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Valeur en mètres. Positive : vers l’extérieur. Négative : vers l’intérieur.',
+              ),
+              const SizedBox(height: 10),
+              TextBox(controller: controller, placeholder: 'Ex. 0.50 ou -0.25'),
+              if (dialogError != null) ...[
+                const SizedBox(height: 8),
+                InfoBar(
+                  title: Text(dialogError!),
+                  severity: InfoBarSeverity.error,
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            Button(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final parsed = double.tryParse(
+                  controller.text.trim().replaceAll(',', '.'),
+                );
+                if (parsed == null ||
+                    !parsed.isFinite ||
+                    parsed.abs() < 0.001) {
+                  setDialogState(() => dialogError =
+                      'Saisis une distance finie supérieure à 1 mm.');
+                  return;
+                }
+                Navigator.of(dialogContext).pop(parsed);
+              },
+              child: const Text('Appliquer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (distance == null || !mounted) return;
+
+    try {
+      final offset = offsetParkingPolygon(
+        ParkingPolygon(points: _points),
+        distance,
+      );
+      final active = _zoneWithBoundary(_activeZone, offset);
+      final nextZones = List<ParkingZone>.of(_zones);
+      final index = nextZones.indexWhere((zone) => zone.id == active.id);
+      nextZones[index] = active;
+      _commitZoneOperation(
+        zones: nextZones,
+        spaces: _spaces,
+        points: offset.points,
+        notice: 'Contour décalé de ${distance.toStringAsFixed(2)} m.',
+      );
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _showDuplicateDialog() async {
+    if (_points.length < 3) return;
+    var minX = _points.first.x;
+    var maxX = _points.first.x;
+    for (final point in _points.skip(1)) {
+      minX = math.min(minX, point.x).toDouble();
+      maxX = math.max(maxX, point.x).toDouble();
+    }
+    final dxController = TextEditingController(
+      text: (maxX - minX + 1).toStringAsFixed(2),
+    );
+    final dyController = TextEditingController(text: '0.00');
+    String? dialogError;
+    final offset = await showDialog<ParkingPoint>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => ContentDialog(
+          title: const Text('Dupliquer la zone'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Déplacement de la copie en mètres. La zone d’origine reste inchangée.',
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextBox(
+                      controller: dxController,
+                      placeholder: 'Décalage X',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextBox(
+                      controller: dyController,
+                      placeholder: 'Décalage Y',
+                    ),
+                  ),
+                ],
+              ),
+              if (dialogError != null) ...[
+                const SizedBox(height: 8),
+                InfoBar(
+                  title: Text(dialogError!),
+                  severity: InfoBarSeverity.error,
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            Button(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final dx = double.tryParse(
+                  dxController.text.trim().replaceAll(',', '.'),
+                );
+                final dy = double.tryParse(
+                  dyController.text.trim().replaceAll(',', '.'),
+                );
+                if (dx == null ||
+                    dy == null ||
+                    !dx.isFinite ||
+                    !dy.isFinite ||
+                    dx.abs() + dy.abs() < 0.001) {
+                  setDialogState(() => dialogError =
+                      'Saisis un déplacement fini non nul.');
+                  return;
+                }
+                Navigator.of(dialogContext).pop(ParkingPoint(x: dx, y: dy));
+              },
+              child: const Text('Dupliquer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    dxController.dispose();
+    dyController.dispose();
+    if (offset == null || !mounted) return;
+
+    try {
+      final source = _activeZone;
+      final translated = translateParkingPolygon(
+        ParkingPolygon(points: _points),
+        dx: offset.x,
+        dy: offset.y,
+      );
+      final suffixName = source.name.length > 112
+          ? source.name.substring(0, 112)
+          : source.name;
+      final nextSortOrder = _zones.isEmpty
+          ? 0
+          : _zones.map((zone) => zone.sortOrder)
+                  .reduce((a, b) => a > b ? a : b) +
+              1;
+      final copy = _zoneWithBoundary(
+        source,
+        translated,
+        id: _newZoneId(),
+        code: _nextZoneCode(source),
+        name: '$suffixName (copie)',
+        sortOrder: nextSortOrder,
+      );
+      validateParkingZoneBoundary(zone: copy, layout: widget.layout);
+      for (final zone in _zones) {
+        if (zone.id != source.id &&
+            zone.boundary != null &&
+            parkingPolygonsOverlap(translated, zone.boundary!)) {
+          throw ArgumentError(
+            'La copie chevauche la zone ${zone.code}. Choisis un autre déplacement.',
+          );
+        }
+      }
+      _commitZoneOperation(
+        zones: [..._zones, copy],
+        spaces: _spaces,
+        points: _points,
+        notice: 'Zone dupliquée sous le code ${copy.code}.',
+      );
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _showMergeDialog() async {
+    final source = _activeZone;
+    final candidates = <ParkingZone>[];
+    for (final zone in _zones) {
+      if (zone.id == source.id ||
+          zone.parkingLotId != source.parkingLotId ||
+          zone.boundary == null ||
+          source.boundary == null) continue;
+      try {
+        mergeAdjacentParkingPolygons(source.boundary!, zone.boundary!);
+        candidates.add(zone);
+      } catch (_) {
+        // Only zones sharing one complete edge are offered for a merge.
+      }
+    }
+    if (candidates.isEmpty) {
+      setState(() => _notice =
+          'Aucune autre zone ne partage une arête complète avec ${source.code}.');
+      return;
+    }
+
+    String? selectedId = candidates.first.id;
+    final targetId = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => ContentDialog(
+          title: const Text('Fusionner avec une zone voisine'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'La zone active conservera son code. Les places de l’autre zone seront réaffectées.',
+              ),
+              const SizedBox(height: 10),
+              ComboBox<String>(
+                value: selectedId,
+                isExpanded: true,
+                items: [
+                  for (final zone in candidates)
+                    ComboBoxItem(
+                      value: zone.id,
+                      child: Text('${zone.code} — ${zone.name}'),
+                    ),
+                ],
+                onChanged: (value) =>
+                    setDialogState(() => selectedId = value),
+              ),
+            ],
+          ),
+          actions: [
+            Button(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: selectedId == null
+                  ? null
+                  : () => Navigator.of(dialogContext).pop(selectedId),
+              child: const Text('Fusionner'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (targetId == null || !mounted) return;
+
+    try {
+      final target = _zones.firstWhere((zone) => zone.id == targetId);
+      final merged = mergeAdjacentParkingPolygons(
+        source.boundary!,
+        target.boundary!,
+      );
+      final mergedZone = _zoneWithBoundary(source, merged);
+      final nextZones = _zones
+          .where((zone) => zone.id != target.id)
+          .map((zone) => zone.id == source.id ? mergedZone : zone)
+          .toList(growable: false);
+      final nextSpaces = [
+        for (final space in _spaces)
+          if (space.parkingZoneId == target.id)
+            _spaceInZone(space, source.id)
+          else
+            space,
+      ];
+      _commitZoneOperation(
+        zones: nextZones,
+        spaces: nextSpaces,
+        points: merged.points,
+        notice:
+            'Zones ${source.code} et ${target.code} fusionnées. Les places ont été réaffectées à ${source.code}.',
+      );
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
   void _save() {
     final validationError = _validatePoints(_points);
     if (validationError != null) {
