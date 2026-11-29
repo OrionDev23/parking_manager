@@ -9,6 +9,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 
 import '../../domain/parking/parking_canvas_document.dart';
 import '../../domain/parking/parking_canvas_editor_controller.dart';
+import '../../domain/parking/parking_canvas_snap.dart';
 import '../../domain/parking/parking_models.dart';
 
 class ParkingCanvasEditorDialog extends StatefulWidget {
@@ -57,6 +58,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   ui.Size? _canvasSize;
   String? _error;
   bool _snapToGrid = true;
+  bool _objectSnapEnabled = true;
   bool _orthoMode = false;
   bool _showGrid = true;
   bool _spacePanHeld = false;
@@ -64,6 +66,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   bool _draggingWindowSelection = false;
   bool _windowSelectionAdditive = false;
   bool? _selectionHorizontalAxis;
+  bool? _draftHorizontalAxis;
   ParkingPoint? _selectionWindowStartWorld;
   ParkingPoint? _selectionWindowEndWorld;
   bool _selectionWasMoved = false;
@@ -201,12 +204,45 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
   }
 
   ParkingPoint _snapPoint(ParkingPoint point) {
+    final size = _canvasSize;
+    if (_objectSnapEnabled && size != null) {
+      final scale = _cameraFor(size).pixelsPerMeter;
+      final candidates = <ParkingCanvasObject>[
+        for (final layer in _editor.document.layers)
+          if (layer.visible && !layer.locked)
+            for (final object in layer.objects)
+              if (object.visible && !object.locked) object,
+      ];
+      final snapped = ParkingCanvasSnapper.findNearest(
+        point,
+        candidates,
+        toleranceM: 10 / scale,
+      );
+      if (snapped != null) return snapped.point;
+    }
     if (!_snapToGrid) return point;
     final step = widget.layout.gridStepM;
     return ParkingPoint(
       x: (point.x / step).round() * step,
       y: (point.y / step).round() * step,
     );
+  }
+
+  ParkingPoint _constrainDraftPoint(ParkingPoint start, ParkingPoint target) {
+    var dx = target.x - start.x;
+    var dy = target.y - start.y;
+    if (_orthoMode) {
+      if (_draftHorizontalAxis == null &&
+          (dx.abs() >= 0.05 || dy.abs() >= 0.05)) {
+        _draftHorizontalAxis = dx.abs() >= dy.abs();
+      }
+      if (_draftHorizontalAxis == true) {
+        dy = 0;
+      } else if (_draftHorizontalAxis == false) {
+        dx = 0;
+      }
+    }
+    return _snapPoint(ParkingPoint(x: start.x + dx, y: start.y + dy));
   }
 
   ParkingPoint _constrainPoint(ParkingPoint start, ParkingPoint target) {
@@ -297,6 +333,10 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       }
       return KeyEventResult.handled;
     }
+    if (control && key == LogicalKeyboardKey.keyM) {
+      _showMoveVectorDialog();
+      return KeyEventResult.handled;
+    }
 
     switch (key) {
       case LogicalKeyboardKey.escape:
@@ -353,6 +393,9 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyM:
         _setTool(ParkingCanvasTool.measure);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.f3:
+        setState(() => _objectSnapEnabled = !_objectSnapEnabled);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.f9:
         setState(() => _snapToGrid = !_snapToGrid);
@@ -464,6 +507,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _draggingWindowSelection = false;
       _windowSelectionAdditive = false;
       _selectionHorizontalAxis = null;
+      _draftHorizontalAxis = null;
       _selectionWindowStartWorld = null;
       _selectionWindowEndWorld = null;
       _selectionWasMoved = false;
@@ -548,7 +592,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
         _draftEnd = tool == ParkingCanvasTool.rectangle ||
                 tool == ParkingCanvasTool.obstacle
             ? _snapPoint(target)
-            : _constrainPoint(_draftStart!, target);
+            : _constrainDraftPoint(_draftStart!, target);
         _lastScreenPosition = screen;
       });
       return;
@@ -639,6 +683,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       _selectionWindowStartWorld = null;
       _selectionWindowEndWorld = null;
       _selectionHorizontalAxis = null;
+      _draftHorizontalAxis = null;
       _selectionWasMoved = false;
       _draggingCamera = false;
       _lastScreenPosition = null;
@@ -883,6 +928,84 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
     }
   }
 
+  Future<void> _showMoveVectorDialog() async {
+    if (_editor.selectedObjectIds.isEmpty) return;
+    final xController = TextEditingController(text: '0.00');
+    final yController = TextEditingController(text: '0.00');
+    String? validationError;
+    _MoveVectorSettings? vector;
+    try {
+      vector = await showDialog<_MoveVectorSettings>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => ContentDialog(
+            title: const Text('Déplacement par vecteur'),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Décalage horizontal ΔX (mètres)'),
+                  const SizedBox(height: 5),
+                  TextBox(controller: xController, placeholder: '0.00'),
+                  const SizedBox(height: 10),
+                  const Text('Décalage vertical ΔY (mètres)'),
+                  const SizedBox(height: 5),
+                  TextBox(controller: yController, placeholder: '0.00'),
+                  if (validationError != null) ...[
+                    const SizedBox(height: 8),
+                    InfoBar(
+                      title: const Text('Vecteur invalide'),
+                      content: Text(validationError!),
+                      severity: InfoBarSeverity.warning,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              Button(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Annuler'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final dx = double.tryParse(xController.text.trim());
+                  final dy = double.tryParse(yController.text.trim());
+                  if (dx == null || dy == null ||
+                      !dx.isFinite || !dy.isFinite ||
+                      (dx.abs() < 1e-9 && dy.abs() < 1e-9)) {
+                    setDialogState(() {
+                      validationError =
+                          'Saisis deux valeurs finies, dont au moins une non nulle.';
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(
+                    _MoveVectorSettings(deltaX: dx, deltaY: dy),
+                  );
+                },
+                child: const Text('Déplacer'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      xController.dispose();
+      yController.dispose();
+    }
+    if (vector == null || !mounted) return;
+    try {
+      _editor.moveSelection(vector.deltaX, vector.deltaY);
+      _syncSelectedLabel();
+      setState(() => _error = null);
+    } catch (error) {
+      setState(() => _error = error.toString());
+    }
+  }
+
   Future<void> _showLinearArrayDialog() async {
     if (_editor.selectedObjectIds.isEmpty) return;
     final countController = TextEditingController(text: '5');
@@ -1058,6 +1181,12 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
         Button(
           onPressed: _editor.selectedObjectIds.isEmpty
               ? null
+              : _showMoveVectorDialog,
+          child: const Text('Déplacement ΔX/ΔY'),
+        ),
+        Button(
+          onPressed: _editor.selectedObjectIds.isEmpty
+              ? null
               : _deleteSelection,
           child: const Text('Supprimer'),
         ),
@@ -1108,6 +1237,12 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
               ? null
               : () => _distributeSelection(horizontally: false),
           child: const Text('Distribuer V'),
+        ),
+        Checkbox(
+          checked: _objectSnapEnabled,
+          onChanged: (value) =>
+              setState(() => _objectSnapEnabled = value ?? false),
+          content: const Text('Objets F3'),
         ),
         Checkbox(
           checked: _snapToGrid,
@@ -1416,6 +1551,16 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
       ),
     );
   }
+}
+
+class _MoveVectorSettings {
+  final double deltaX;
+  final double deltaY;
+
+  const _MoveVectorSettings({
+    required this.deltaX,
+    required this.deltaY,
+  });
 }
 
 class _LinearArraySettings {
