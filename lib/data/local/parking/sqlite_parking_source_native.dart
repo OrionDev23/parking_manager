@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:math' as math;
-
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../../core/database/local_database.dart';
 import '../../../domain/parking/parking_models.dart';
+import '../../../domain/parking/parking_space_arrangement.dart';
+import '../../../domain/parking/parking_zone_constraints.dart';
 import 'local_parking_source.dart';
 
 /// SQLite implementation for native Parcoto installations.
@@ -65,122 +65,24 @@ class SqliteParkingSource implements LocalParkingSource {
   }
 
 
-  List<ParkingPoint> _spaceFootprint(ParkingSpace space) {
-    if (space.polygon != null) return space.polygon!.points;
-    final geometry = space.rectangle!;
-    final angle = geometry.rotationDegrees * math.pi / 180;
-    final cosine = math.cos(angle);
-    final sine = math.sin(angle);
-    final halfWidth = geometry.width / 2;
-    final halfLength = geometry.length / 2;
-    final corners = [
-      ParkingPoint(x: -halfWidth, y: -halfLength),
-      ParkingPoint(x: halfWidth, y: -halfLength),
-      ParkingPoint(x: halfWidth, y: halfLength),
-      ParkingPoint(x: -halfWidth, y: halfLength),
-    ];
-    return [
-      for (final point in corners)
-        ParkingPoint(
-          x: geometry.centerX + point.x * cosine - point.y * sine,
-          y: geometry.centerY + point.x * sine + point.y * cosine,
-        ),
-    ];
+  ParkingLayout? _layoutForLotSync(String parkingLotId) {
+    final rows = _db.select(
+      'SELECT payload FROM parking_layouts '
+      'WHERE company_id = ? AND parking_lot_id = ? '
+      'ORDER BY version DESC LIMIT 1',
+      [companyId, parkingLotId],
+    );
+    return rows.isEmpty ? null : ParkingLayout.fromJson(_payload(rows.first));
   }
 
-  bool _insidePolygon(ParkingPoint point, ParkingPolygon polygon) {
-    const epsilon = 1e-8;
-    var inside = false;
-    final points = polygon.points;
-    for (var i = 0, j = points.length - 1; i < points.length; j = i++) {
-      final a = points[j];
-      final b = points[i];
-      final cross = (b.x - a.x) * (point.y - a.y) -
-          (b.y - a.y) * (point.x - a.x);
-      if (cross.abs() <= epsilon &&
-          point.x >= math.min(a.x, b.x) - epsilon &&
-          point.x <= math.max(a.x, b.x) + epsilon &&
-          point.y >= math.min(a.y, b.y) - epsilon &&
-          point.y <= math.max(a.y, b.y) + epsilon) {
-        return true;
-      }
-      final crossesY = (a.y > point.y) != (b.y > point.y);
-      if (crossesY) {
-        final intersectionX =
-            (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
-        if (point.x < intersectionX) inside = !inside;
-      }
-    }
-    return inside;
-  }
-
-  bool _segmentWithinPolygon(
-    ParkingPoint start,
-    ParkingPoint end,
-    ParkingPolygon polygon,
-  ) {
-    const epsilon = 1e-8;
-    if (!_insidePolygon(start, polygon) || !_insidePolygon(end, polygon)) {
-      return false;
-    }
-
-    final dx = end.x - start.x;
-    final dy = end.y - start.y;
-    final lengthSquared = dx * dx + dy * dy;
-    if (lengthSquared <= epsilon * epsilon) return true;
-
-    final cuts = <double>[0, 1];
-    final points = polygon.points;
-    for (var i = 0; i < points.length; i++) {
-      final edgeStart = points[i];
-      final edgeEnd = points[(i + 1) % points.length];
-      final edgeX = edgeEnd.x - edgeStart.x;
-      final edgeY = edgeEnd.y - edgeStart.y;
-      final offsetX = edgeStart.x - start.x;
-      final offsetY = edgeStart.y - start.y;
-      final denominator = dx * edgeY - dy * edgeX;
-
-      if (denominator.abs() <= epsilon) {
-        final collinear = offsetX * dy - offsetY * dx;
-        if (collinear.abs() > epsilon) continue;
-        final firstT = (offsetX * dx + offsetY * dy) / lengthSquared;
-        final secondOffsetX = edgeEnd.x - start.x;
-        final secondOffsetY = edgeEnd.y - start.y;
-        final secondT =
-            (secondOffsetX * dx + secondOffsetY * dy) / lengthSquared;
-        if (firstT > epsilon && firstT < 1 - epsilon) {
-          cuts.add(firstT);
-        }
-        if (secondT > epsilon && secondT < 1 - epsilon) {
-          cuts.add(secondT);
-        }
-        continue;
-      }
-
-      final t = (offsetX * edgeY - offsetY * edgeX) / denominator;
-      final u = (offsetX * dy - offsetY * dx) / denominator;
-      if (t >= -epsilon &&
-          t <= 1 + epsilon &&
-          u >= -epsilon &&
-          u <= 1 + epsilon) {
-        cuts.add(t.clamp(0.0, 1.0).toDouble());
-      }
-    }
-
-    cuts.sort();
-    for (var i = 0; i < cuts.length - 1; i++) {
-      final lower = cuts[i];
-      final upper = cuts[i + 1];
-      if (upper - lower <= epsilon) continue;
-      final t = (lower + upper) / 2;
-      final probe = ParkingPoint(
-        x: start.x + dx * t,
-        y: start.y + dy * t,
-      );
-      if (!_insidePolygon(probe, polygon)) return false;
-    }
-    return true;
-  }
+  List<ParkingSpace> _spacesForZoneSync(String zoneId) => _db
+      .select(
+        'SELECT payload FROM parking_spaces '
+        'WHERE company_id = ? AND parking_zone_id = ?',
+        [companyId, zoneId],
+      )
+      .map((row) => ParkingSpace.fromJson(_payload(row)))
+      .toList(growable: false);
 
   void _validateSetupGeometry({
     required ParkingLayout layout,
@@ -196,35 +98,18 @@ class SqliteParkingSource implements LocalParkingSource {
         point.y <= layout.heightM + epsilon;
 
     for (final zone in zones) {
-      final boundary = zone.boundary;
-      if (boundary == null) continue;
-      if (boundary.points.any((point) => !inPlan(point))) {
-        throw ArgumentError(
-          'Zone "${zone.code}" extends outside the plan.',
-        );
-      }
+      validateParkingZoneBoundary(
+        zone: zone,
+        layout: layout,
+        spaces: spaces,
+      );
     }
 
-    final zonesById = {for (final zone in zones) zone.id: zone};
     for (final space in spaces) {
-      final footprint = _spaceFootprint(space);
-      if (footprint.any((point) => !inPlan(point))) {
+      if (parkingSpaceFootprint(space).any((point) => !inPlan(point))) {
         throw ArgumentError(
           'Space "${space.code}" extends outside the plan.',
         );
-      }
-      final zone = zonesById[space.parkingZoneId]!;
-      final boundary = zone.boundary;
-      if (boundary != null) {
-        for (var i = 0; i < footprint.length; i++) {
-          final start = footprint[i];
-          final end = footprint[(i + 1) % footprint.length];
-          if (!_segmentWithinPolygon(start, end, boundary)) {
-            throw ArgumentError(
-              'Space "${space.code}" extends outside zone "${zone.code}".',
-            );
-          }
-        }
       }
     }
   }
@@ -632,46 +517,94 @@ class SqliteParkingSource implements LocalParkingSource {
 
   @override
   Future<void> upsertZone(ParkingZone zone) async {
-    zone.validate();
-    if (zone.companyId != companyId) {
-      throw StateError('Zone company does not match the active company.');
-    }
-    _transaction(() {
-      _assertTenantOwnership('parking_zones', zone.id);
-      if (_rowById('parking_lots', zone.parkingLotId) == null) {
-        throw StateError('The selected parking does not exist in this company.');
+    await upsertZonesAndSpaces(zones: [zone], spaces: const []);
+  }
+
+  @override
+  Future<void> upsertZonesAndSpaces({
+    required List<ParkingZone> zones,
+    required List<ParkingSpace> spaces,
+  }) async {
+    if (zones.isEmpty && spaces.isEmpty) return;
+
+    final zoneIds = <String>{};
+    for (final zone in zones) {
+      zone.validate();
+      if (zone.companyId != companyId) {
+        throw StateError('Zone company does not match the active company.');
       }
-      final json = zone.toJson();
-      _db.execute(
-        '''INSERT INTO parking_zones
-          (id, company_id, parking_lot_id, code, name, zone_type, status,
-           geometry_json, sort_order, color_token, created_at, updated_at,
-           payload)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            code=excluded.code, name=excluded.name,
-            zone_type=excluded.zone_type, status=excluded.status,
-            geometry_json=excluded.geometry_json,
-            sort_order=excluded.sort_order, color_token=excluded.color_token,
-            updated_at=excluded.updated_at, payload=excluded.payload
-          WHERE parking_zones.company_id=excluded.company_id''',
-        [
-          zone.id,
-          companyId,
-          zone.parkingLotId,
-          zone.code,
-          zone.name,
-          json['zoneType'],
-          json['status'],
-          json['geometryJson'],
-          zone.sortOrder,
-          zone.colorToken,
-          zone.createdAt.toUtc().toIso8601String(),
-          zone.updatedAt.toUtc().toIso8601String(),
-          jsonEncode(json),
-        ],
-      );
+      if (!zoneIds.add(zone.id)) {
+        throw ArgumentError('A batch zone update contains a duplicate ID.');
+      }
+    }
+
+    final spaceIds = <String>{};
+    for (final space in spaces) {
+      space.validate();
+      if (space.companyId != companyId) {
+        throw StateError('Space company does not match the active company.');
+      }
+      if (!spaceIds.add(space.id)) {
+        throw ArgumentError('A batch space update contains a duplicate ID.');
+      }
+    }
+
+    _transaction(() {
+      for (final zone in zones) {
+        _upsertZoneInTransaction(zone);
+      }
+      for (final space in spaces) {
+        _upsertSpaceInTransaction(space);
+      }
+      for (final zone in zones) {
+        validateParkingZoneBoundary(
+          zone: zone,
+          layout: _layoutForLotSync(zone.parkingLotId),
+          spaces: _spacesForZoneSync(zone.id),
+        );
+      }
     });
+  }
+
+  void _upsertZoneInTransaction(ParkingZone zone) {
+    _assertTenantOwnership('parking_zones', zone.id);
+    if (_rowById('parking_lots', zone.parkingLotId) == null) {
+      throw StateError('The selected parking does not exist in this company.');
+    }
+    validateParkingZoneBoundary(
+      zone: zone,
+      layout: _layoutForLotSync(zone.parkingLotId),
+    );
+    final json = zone.toJson();
+    _db.execute(
+      '''INSERT INTO parking_zones
+        (id, company_id, parking_lot_id, code, name, zone_type, status,
+         geometry_json, sort_order, color_token, created_at, updated_at,
+         payload)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          code=excluded.code, name=excluded.name,
+          zone_type=excluded.zone_type, status=excluded.status,
+          geometry_json=excluded.geometry_json,
+          sort_order=excluded.sort_order, color_token=excluded.color_token,
+          updated_at=excluded.updated_at, payload=excluded.payload
+        WHERE parking_zones.company_id=excluded.company_id''',
+      [
+        zone.id,
+        companyId,
+        zone.parkingLotId,
+        zone.code,
+        zone.name,
+        json['zoneType'],
+        json['status'],
+        json['geometryJson'],
+        zone.sortOrder,
+        zone.colorToken,
+        zone.createdAt.toUtc().toIso8601String(),
+        zone.updatedAt.toUtc().toIso8601String(),
+        jsonEncode(json),
+      ],
+    );
   }
 
   @override
@@ -703,28 +636,20 @@ class SqliteParkingSource implements LocalParkingSource {
 
   @override
   Future<void> upsertSpaces(List<ParkingSpace> spaces) async {
-    if (spaces.isEmpty) return;
-    final ids = <String>{};
-    for (final space in spaces) {
-      space.validate();
-      if (space.companyId != companyId) {
-        throw StateError('Space company does not match the active company.');
-      }
-      if (!ids.add(space.id)) {
-        throw ArgumentError('A bulk space update contains a duplicate ID.');
-      }
-    }
-    _transaction(() {
-      for (final space in spaces) {
-        _upsertSpaceInTransaction(space);
-      }
-    });
+    await upsertZonesAndSpaces(zones: const [], spaces: spaces);
   }
 
   void _upsertSpaceInTransaction(ParkingSpace space) {
     _assertTenantOwnership('parking_spaces', space.id);
-    if (_rowById('parking_zones', space.parkingZoneId) == null) {
+    final zoneRow = _rowById('parking_zones', space.parkingZoneId);
+    if (zoneRow == null) {
       throw StateError('The selected zone does not exist in this company.');
+    }
+    final zone = ParkingZone.fromJson(_payload(zoneRow));
+    if (!parkingSpaceFitsZone(space, zone)) {
+      throw ArgumentError(
+        'Space "${space.code}" extends outside zone "${zone.code}".',
+      );
     }
     if (!space.canReceiveAssignment) {
       final activeRows = _db.select(
