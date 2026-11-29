@@ -26,6 +26,15 @@ void main() {
       expect(result?.point, const ParkingPoint(x: 2, y: 2));
     });
 
+    test('prefers explicit geometric snaps over nearest-point fallback', () {
+      final result = ParkingCanvasSnapper.findNearest(
+        const ParkingPoint(x: 3.1, y: 2.08),
+        [rectangle],
+        toleranceM: 0.2,
+      );
+      expect(result?.kind, ParkingCanvasSnapKind.midpoint);
+    });
+
     test('snaps to segment midpoints and object center', () {
       final midpoint = ParkingCanvasSnapper.findNearest(
         const ParkingPoint(x: 3, y: 2.08),

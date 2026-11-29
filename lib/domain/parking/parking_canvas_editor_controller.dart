@@ -485,6 +485,17 @@ class ParkingCanvasEditorController {
     }
     final selected = _selectedObjectsInDocument();
     if (selected.isEmpty) return;
+    final currentObjectCount = _document.layers.fold<int>(
+      0,
+      (count, layer) => count + layer.objects.length,
+    );
+    if (currentObjectCount + selected.length * copies >
+        ParkingCanvasDocument.maxObjects) {
+      throw RangeError(
+        'Linear array would exceed the canvas limit of '
+        '${ParkingCanvasDocument.maxObjects} objects.',
+      );
+    }
     final occupiedIds = <String>{
       for (final layer in _document.layers)
         for (final object in layer.objects) object.id,

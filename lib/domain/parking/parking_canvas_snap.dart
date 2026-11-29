@@ -30,22 +30,31 @@ class ParkingCanvasSnapper {
       throw ArgumentError('Snap point and tolerance must be finite.');
     }
     final toleranceSquared = toleranceM * toleranceM;
-    ParkingCanvasSnapResult? best;
-    var bestSquared = toleranceSquared;
+    ParkingCanvasSnapResult? bestExplicit;
+    var bestExplicitSquared = toleranceSquared;
+    ParkingCanvasSnapResult? bestNearest;
+    var bestNearestSquared = toleranceSquared;
     final segments = <({ParkingPoint start, ParkingPoint end})>[];
 
     void consider(ParkingPoint candidate, ParkingCanvasSnapKind kind) {
       final dx = candidate.x - point.x;
       final dy = candidate.y - point.y;
       final distanceSquared = dx * dx + dy * dy;
-      if (distanceSquared <= toleranceSquared &&
-          (best == null || distanceSquared < bestSquared)) {
-        bestSquared = distanceSquared;
-        best = ParkingCanvasSnapResult(
-          point: candidate,
-          kind: kind,
-          distanceM: math.sqrt(distanceSquared),
-        );
+      if (distanceSquared > toleranceSquared) return;
+      final result = ParkingCanvasSnapResult(
+        point: candidate,
+        kind: kind,
+        distanceM: math.sqrt(distanceSquared),
+      );
+      if (kind == ParkingCanvasSnapKind.nearest) {
+        if (bestNearest == null || distanceSquared < bestNearestSquared) {
+          bestNearestSquared = distanceSquared;
+          bestNearest = result;
+        }
+      } else if (bestExplicit == null ||
+          distanceSquared < bestExplicitSquared) {
+        bestExplicitSquared = distanceSquared;
+        bestExplicit = result;
       }
     }
 
@@ -65,7 +74,16 @@ class ParkingCanvasSnapper {
       for (var index = 0; index < segmentCount; index++) {
         final start = object.points[index];
         final end = object.points[(index + 1) % object.points.length];
-        segments.add((start: start, end: end));
+        final segmentMinX = math.min(start.x, end.x);
+        final segmentMaxX = math.max(start.x, end.x);
+        final segmentMinY = math.min(start.y, end.y);
+        final segmentMaxY = math.max(start.y, end.y);
+        if (segmentMaxX >= point.x - toleranceM &&
+            segmentMinX <= point.x + toleranceM &&
+            segmentMaxY >= point.y - toleranceM &&
+            segmentMinY <= point.y + toleranceM) {
+          segments.add((start: start, end: end));
+        }
         consider(
           ParkingPoint(
             x: (start.x + end.x) / 2,
@@ -133,6 +151,6 @@ class ParkingCanvasSnapper {
       );
     }
 
-    return best;
+    return bestExplicit ?? bestNearest;
   }
 }
