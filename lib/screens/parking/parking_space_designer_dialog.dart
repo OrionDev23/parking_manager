@@ -102,7 +102,7 @@ class _ParkingSpaceDesignerDialogState
     _zones = List<ParkingZone>.of(widget.zones);
     _selectedSpaceId = _spaces.isEmpty ? null : _spaces.first.id;
     if (_selectedSpaceId != null) _selectedSpaceIds = {_selectedSpaceId!};
-    _activeZoneId = _zones.isEmpty ? null : widget.zones.first.id;
+    _activeZoneId = _zones.isEmpty ? null : _zones.first.id;
     _decodeBackground();
   }
 
@@ -472,10 +472,10 @@ class _ParkingSpaceDesignerDialogState
         _setMode(_DesignerMode.hand,'Navigation : fais glisser le plan. Espace maintenu = déplacement temporaire.');
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyR:
-        if(widget.zones.isNotEmpty) _setMode(_DesignerMode.addRectangle,'Rectangle : fais glisser pour tracer une place.');
+        if(_zones.isNotEmpty) _setMode(_DesignerMode.addRectangle,'Rectangle : fais glisser pour tracer une place.');
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyP:
-        if(widget.zones.isNotEmpty) _setMode(_DesignerMode.addPolygon,'Polygone : clique pour placer les sommets, Entrée pour terminer.');
+        if(_zones.isNotEmpty) _setMode(_DesignerMode.addPolygon,'Polygone : clique pour placer les sommets, Entrée pour terminer.');
         return KeyEventResult.handled;
       case LogicalKeyboardKey.f9:
         setState(()=>_snapToGrid=!_snapToGrid);
