@@ -1974,7 +1974,7 @@ class _ParkingSpaceDesignerDialogState
   Future<void> _editActiveZoneBoundary() async {
     final zone = _activeZone;
     if (zone == null) return;
-    final edited = await showDialog<ParkingZone>(
+    final edited = await showDialog<ParkingZoneBoundaryEditorResult>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => ParkingZoneBoundaryEditorDialog(
@@ -1994,12 +1994,11 @@ class _ParkingSpaceDesignerDialogState
     );
     if (edited == null || !mounted) return;
     final before = _captureSnapshot();
-    final index = _zones.indexWhere((item) => item.id == edited.id);
-    if (index < 0) return;
     setState(() {
-      _zones = List<ParkingZone>.of(_zones)..[index] = edited;
+      _zones = List<ParkingZone>.of(edited.zones);
+      _spaces = List<ParkingSpace>.of(edited.spaces);
       _error = null;
-      _notice = 'Contour de la zone ${edited.code} modifié.';
+      _notice = 'Contours et opérations de zones modifiés.';
     });
     _pushHistory(before);
   }
