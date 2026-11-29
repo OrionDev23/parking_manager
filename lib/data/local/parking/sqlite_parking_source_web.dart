@@ -58,6 +58,7 @@ class SqliteParkingSource implements LocalParkingSource {
   Future<void> upsertZonesAndSpaces({
     required List<ParkingZone> zones,
     required List<ParkingSpace> spaces,
+    List<String> deleteZoneIds = const [],
   }) async => throw _unsupported();
 
   @override
