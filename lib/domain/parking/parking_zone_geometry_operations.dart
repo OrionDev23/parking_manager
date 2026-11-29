@@ -23,6 +23,11 @@ ParkingPolygon offsetParkingPolygon(
   if (!miterLimit.isFinite || miterLimit < 1) {
     throw ArgumentError.value(miterLimit, 'miterLimit');
   }
+  if (!isParkingPolygonConvex(polygon)) {
+    throw ArgumentError(
+      'Parallel offset currently supports convex contours only.',
+    );
+  }
 
   final points = polygon.points;
   final orientation = polygon.signedArea > 0 ? 1.0 : -1.0;
@@ -110,6 +115,37 @@ ParkingPolygon offsetParkingPolygon(
   result.validate();
   if (result.signedArea * polygon.signedArea <= 0) {
     throw ArgumentError('Offset collapses or reverses the polygon.');
+  }
+
+  // For an inward offset, every output vertex must satisfy every shifted
+  // edge's interior half-plane. Checking winding/area alone is insufficient:
+  // an over-contracted square can otherwise reappear as a smaller square.
+  if (distanceM < 0) {
+    for (var edgeIndex = 0; edgeIndex < points.length; edgeIndex++) {
+      final start = points[edgeIndex];
+      final end = points[(edgeIndex + 1) % points.length];
+      final direction = ParkingPoint(
+        x: end.x - start.x,
+        y: end.y - start.y,
+      );
+      final normal = normals[edgeIndex];
+      final shiftedStart = ParkingPoint(
+        x: start.x + normal.x * distanceM,
+        y: start.y + normal.y * distanceM,
+      );
+      for (final point in result.points) {
+        final offset = ParkingPoint(
+          x: point.x - shiftedStart.x,
+          y: point.y - shiftedStart.y,
+        );
+        final signedSide = orientation * _cross(direction, offset);
+        if (signedSide < -_epsilon) {
+          throw ArgumentError(
+            'Inward offset collapses the contour at the requested distance.',
+          );
+        }
+      }
+    }
   }
   return result;
 }
