@@ -1380,17 +1380,18 @@ class _ParkingSpaceDesignerDialogState
       spacingController.dispose();
       angleController.dispose();
     }
-    if (settings == null || !mounted) return;
+    final arraySettings = settings;
+    if (arraySettings == null || !mounted) return;
 
-    final radians = settings.angleDegrees * math.pi / 180;
-    final deltaX = settings.spacingM * math.cos(radians);
-    final deltaY = settings.spacingM * math.sin(radians);
+    final radians = arraySettings.angleDegrees * math.pi / 180;
+    final deltaX = arraySettings.spacingM * math.cos(radians);
+    final deltaY = arraySettings.spacingM * math.sin(radians);
     final stagedSpaces = List<ParkingSpace>.of(_spaces);
     final now = DateTime.now().toUtc();
     try {
       final candidates = buildParkingSpaceLinearArray(
         sourceSpaces: sources,
-        copies: settings.copies,
+        copies: arraySettings.copies,
         deltaX: deltaX,
         deltaY: deltaY,
         updatedAt: now,
@@ -1428,7 +1429,7 @@ class _ParkingSpaceDesignerDialogState
         _mode = _DesignerMode.select;
         _error = null;
         _notice =
-            'Réseau créé : ${candidates.length} nouvelles places, ${settings.copies} copie(s) par source.';
+            'Réseau créé : ${candidates.length} nouvelles places, ${arraySettings.copies} copie(s) par source.';
       });
       _pushHistory(before);
     } catch (error) {
