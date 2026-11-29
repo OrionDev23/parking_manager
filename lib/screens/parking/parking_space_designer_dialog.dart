@@ -10,6 +10,14 @@ import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 import '../../domain/parking/parking_selection_geometry.dart';
 import '../../domain/parking/parking_space_arrangement.dart';
+import '../../domain/parking/parking_zone_constraints.dart';
+import 'parking_zone_boundary_editor_dialog.dart';
+
+class ParkingSpaceDesignerResult {
+  final List<ParkingZone> zones;
+  final List<ParkingSpace> spaces;
+  const ParkingSpaceDesignerResult({required this.zones, required this.spaces});
+}
 
 enum _DesignerMode { select, addRectangle, addPolygon, hand, copy }
 enum _DragKind { none, move, resize, vertex, create, pan, copy, selectionWindow }
@@ -50,6 +58,7 @@ class ParkingSpaceDesignerDialog extends StatefulWidget {
 class _ParkingSpaceDesignerDialogState
     extends State<ParkingSpaceDesignerDialog> {
   late List<ParkingSpace> _spaces;
+  late List<ParkingZone> _zones;
   String? _selectedSpaceId;
   Set<String> _selectedSpaceIds = {};
   ParkingPoint? _selectionWindowStartWorld;
@@ -90,9 +99,10 @@ class _ParkingSpaceDesignerDialogState
   void initState() {
     super.initState();
     _spaces = List<ParkingSpace>.of(widget.spaces);
+    _zones = List<ParkingZone>.of(widget.zones);
     _selectedSpaceId = _spaces.isEmpty ? null : _spaces.first.id;
     if (_selectedSpaceId != null) _selectedSpaceIds = {_selectedSpaceId!};
-    _activeZoneId = widget.zones.isEmpty ? null : widget.zones.first.id;
+    _activeZoneId = _zones.isEmpty ? null : widget.zones.first.id;
     _decodeBackground();
   }
 
@@ -111,6 +121,7 @@ class _ParkingSpaceDesignerDialogState
   }
 
   _ParkingDesignerSnapshot _captureSnapshot() => _ParkingDesignerSnapshot(
+        zones: List<ParkingZone>.of(_zones),
         spaces: List<ParkingSpace>.of(_spaces),
         selectedSpaceId: _selectedSpaceId,
         selectedSpaceIds: Set<String>.of(_selectedSpaceIds),
@@ -129,8 +140,21 @@ class _ParkingSpaceDesignerDialogState
     return true;
   }
 
+  bool _sameZones(List<ParkingZone> first, List<ParkingZone> second) {
+    if (first.length != second.length) return false;
+    final byId = {for (final zone in first) zone.id: zone};
+    for (final zone in second) {
+      final previous = byId[zone.id];
+      if (previous == null ||
+          previous.toJson().toString() != zone.toJson().toString()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void _pushHistory(_ParkingDesignerSnapshot before) {
-    if (_sameSpaces(before.spaces, _spaces)) return;
+    if (_sameSpaces(before.spaces, _spaces) && _sameZones(before.zones, _zones)) return;
     _undoStack.add(before);
     if (_undoStack.length > 100) _undoStack.removeAt(0);
     _redoStack.clear();
@@ -140,6 +164,7 @@ class _ParkingSpaceDesignerDialogState
     final before = _dragBeforeSpaces;
     if (before != null) {
       _pushHistory(_ParkingDesignerSnapshot(
+        zones: List<ParkingZone>.of(_zones),
         spaces: before,
         selectedSpaceId: _dragBeforeSelectedSpaceId,
         selectedSpaceIds: Set<String>.of(
@@ -155,6 +180,7 @@ class _ParkingSpaceDesignerDialogState
     final previous = _undoStack.removeLast();
     _redoStack.add(current);
     setState(() {
+      _zones = List<ParkingZone>.of(previous.zones);
       _spaces = List<ParkingSpace>.of(previous.spaces);
       _selectedSpaceId = previous.selectedSpaceId;
       _selectedSpaceIds = Set<String>.of(previous.selectedSpaceIds);
@@ -172,6 +198,7 @@ class _ParkingSpaceDesignerDialogState
     final next = _redoStack.removeLast();
     _undoStack.add(current);
     setState(() {
+      _zones = List<ParkingZone>.of(next.zones);
       _spaces = List<ParkingSpace>.of(next.spaces);
       _selectedSpaceId = next.selectedSpaceId;
       _selectedSpaceIds = Set<String>.of(next.selectedSpaceIds);
@@ -508,7 +535,7 @@ class _ParkingSpaceDesignerDialogState
   }
 
   ParkingZone? get _activeZone {
-    for (final zone in widget.zones) {
+    for (final zone in _zones) {
       if (zone.id == _activeZoneId) return zone;
     }
     return null;
@@ -831,7 +858,7 @@ class _ParkingSpaceDesignerDialogState
         return false;
       }
       ParkingZone? zone;
-      for (final item in widget.zones) {
+      for (final item in _zones) {
         if (item.id == candidate.parkingZoneId) zone = item;
       }
       if (zone == null) {
@@ -1284,7 +1311,7 @@ class _ParkingSpaceDesignerDialogState
 
   ParkingSpace _duplicateSpace(ParkingSpace source, {List<ParkingSpace>? existingSpaces}) {
     final existing = existingSpaces ?? _spaces;
-    final zone=widget.zones.firstWhere((item)=>item.id==source.parkingZoneId);
+    final zone=_zones.firstWhere((item)=>item.id==source.parkingZoneId);
     final now=DateTime.now().toUtc();
     final order=existing.where((space)=>space.parkingZoneId==zone.id).fold<int>(
       -1,(current,space)=>current>space.sortOrder?current:space.sortOrder,
@@ -1897,6 +1924,7 @@ class _ParkingSpaceDesignerDialogState
   }
 
   bool _hasChanges() {
+    if (!_sameZones(_zones, widget.zones)) return true;
     if (_spaces.length != widget.spaces.length) return true;
     final originals = {for (final space in widget.spaces) space.id: space};
     for (final space in _spaces) {
@@ -1919,6 +1947,14 @@ class _ParkingSpaceDesignerDialogState
         return;
       }
     }
+    for (final zone in _zones) {
+      try {
+        validateParkingZoneBoundary(zone: zone, layout: widget.layout, spaces: _spaces);
+      } catch (error) {
+        setState(() => _error = 'Zone ${zone.code} invalide : $error');
+        return;
+      }
+    }
     final originals = {for (final space in widget.spaces) space.id: space};
     for (final space in _spaces) {
       final original = originals[space.id];
@@ -1929,7 +1965,40 @@ class _ParkingSpaceDesignerDialogState
         return;
       }
     }
-    Navigator.of(context).pop(_spaces);
+    Navigator.of(context).pop(ParkingSpaceDesignerResult(
+      zones: List<ParkingZone>.unmodifiable(_zones),
+      spaces: List<ParkingSpace>.unmodifiable(_spaces),
+    ));
+  }
+
+  Future<void> _editActiveZoneBoundary() async {
+    final zone = _activeZone;
+    if (zone == null) return;
+    final edited = await showDialog<ParkingZone>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => ParkingZoneBoundaryEditorDialog(
+        layout: widget.layout,
+        zone: zone,
+        zones: List<ParkingZone>.unmodifiable(_zones),
+        spaces: List<ParkingSpace>.unmodifiable(_spaces),
+        primaryColor: widget.primaryColor,
+        backgroundColor: widget.backgroundColor,
+        borderColor: widget.borderColor,
+        textColor: widget.textColor,
+        mutedColor: widget.mutedColor,
+      ),
+    );
+    if (edited == null || !mounted) return;
+    final before = _captureSnapshot();
+    final index = _zones.indexWhere((item) => item.id == edited.id);
+    if (index < 0) return;
+    setState(() {
+      _zones = List<ParkingZone>.of(_zones)..[index] = edited;
+      _error = null;
+      _notice = 'Contour de la zone ${edited.code} modifié.';
+    });
+    _pushHistory(before);
   }
 
   Widget _buildToolbar(bool compact) {
@@ -2027,7 +2096,7 @@ class _ParkingSpaceDesignerDialogState
           child: const Text('Miroir H/B'),
         ),
         FilledButton(
-          onPressed: widget.zones.isEmpty
+          onPressed: _zones.isEmpty
               ? null
               : () => _setMode(
                     _mode==_DesignerMode.addRectangle?_DesignerMode.select:_DesignerMode.addRectangle,
@@ -2043,7 +2112,7 @@ class _ParkingSpaceDesignerDialogState
           ),
         ),
         Button(
-          onPressed: widget.zones.isEmpty || _mode == _DesignerMode.addPolygon
+          onPressed: _zones.isEmpty || _mode == _DesignerMode.addPolygon
               ? null
               : () => _setMode(_DesignerMode.addPolygon,
                     'Polygone : clique pour placer les sommets (P), Entrée pour terminer.'),
@@ -2059,7 +2128,7 @@ class _ParkingSpaceDesignerDialogState
             child: const Text('Annuler'),
           ),
         ],
-        if (widget.zones.isNotEmpty)
+        if (_zones.isNotEmpty)
           SizedBox(
             width: compact ? 170 : 210,
             child: ComboBox<String>(
@@ -2067,7 +2136,7 @@ class _ParkingSpaceDesignerDialogState
               isExpanded: true,
               placeholder: const Text('Zone cible'),
               items: [
-                for (final zone in widget.zones)
+                for (final zone in _zones)
                   ComboBoxItem(
                     value: zone.id,
                     child: Text('${zone.name} (${zone.code})'),
@@ -2079,6 +2148,10 @@ class _ParkingSpaceDesignerDialogState
               }),
             ),
           ),
+        Button(
+          onPressed: _activeZone == null ? null : _editActiveZoneBoundary,
+          child: const Text('Modifier contour de zone'),
+        ),
         Text(
           '${_spaces.length} places',
           style: TextStyle(
@@ -2250,7 +2323,7 @@ class _ParkingSpaceDesignerDialogState
                             size: size,
                             painter: _ParkingSpaceDesignerPainter(
                               layout: widget.layout,
-                              zones: widget.zones,
+                              zones: _zones,
                               spaces: _spaces,
                               selectedSpaceId: _selectedSpaceId,
                               selectedSpaceIds: _selectedSpaceIds,
@@ -2331,7 +2404,7 @@ class _ParkingSpaceDesignerDialogState
         ),
         FilledButton(
           onPressed: _hasChanges() ? _save : null,
-          child: const Text('Enregistrer les places'),
+          child: const Text('Enregistrer les modifications'),
         ),
       ],
       ),
@@ -2352,11 +2425,13 @@ class _LinearArraySettings {
 }
 
 class _ParkingDesignerSnapshot {
+  final List<ParkingZone> zones;
   final List<ParkingSpace> spaces;
   final String? selectedSpaceId;
   final Set<String> selectedSpaceIds;
 
   const _ParkingDesignerSnapshot({
+    required this.zones,
     required this.spaces,
     required this.selectedSpaceId,
     required this.selectedSpaceIds,
