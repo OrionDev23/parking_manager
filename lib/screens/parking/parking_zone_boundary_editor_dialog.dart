@@ -8,6 +8,13 @@ import 'package:fluent_ui/fluent_ui.dart';
 import '../../domain/parking/parking_models.dart';
 import '../../domain/parking/parking_space_arrangement.dart';
 import '../../domain/parking/parking_zone_constraints.dart';
+import '../../domain/parking/parking_zone_geometry_operations.dart';
+
+class ParkingZoneBoundaryEditorResult {
+  final List<ParkingZone> zones;
+  final List<ParkingSpace> spaces;
+  const ParkingZoneBoundaryEditorResult({required this.zones, required this.spaces});
+}
 
 /// Dedicated geometric editor opened from the parking-space designer.
 class ParkingZoneBoundaryEditorDialog extends StatefulWidget {
@@ -48,9 +55,11 @@ class ParkingZoneBoundaryEditorDialog extends StatefulWidget {
 class _ParkingZoneBoundaryEditorDialogState
     extends State<ParkingZoneBoundaryEditorDialog> {
   late List<ParkingPoint> _points;
+  late List<ParkingZone> _zones;
+  late List<ParkingSpace> _spaces;
   List<ParkingPoint> _draft = [];
-  final List<List<ParkingPoint>> _undo = [];
-  final List<List<ParkingPoint>> _redo = [];
+  final List<_ParkingZoneBoundarySnapshot> _undo = [];
+  final List<_ParkingZoneBoundarySnapshot> _redo = [];
   int? _selectedVertex;
   int? _dragVertex;
   bool _dragBoundary = false;
@@ -61,6 +70,9 @@ class _ParkingZoneBoundaryEditorDialogState
   bool _panMode = false;
   bool _spacePanHeld = false;
   bool _dragPan = false;
+  bool _splitMode = false;
+  ParkingPoint? _splitStart;
+  _ParkingZoneBoundarySnapshot? _dragSnapshot;
   ParkingPoint? _dragStart;
   List<ParkingPoint>? _dragSource;
   ui.Size? _canvasSize;
@@ -72,6 +84,8 @@ class _ParkingZoneBoundaryEditorDialogState
   @override
   void initState() {
     super.initState();
+    _zones = List<ParkingZone>.of(widget.zones);
+    _spaces = List<ParkingSpace>.of(widget.spaces);
     _points = List<ParkingPoint>.of(widget.zone.boundary?.points ?? const []);
     _notice = _points.isEmpty
         ? 'Aucun contour défini. Clique sur « Dessiner le contour » pour commencer.'
@@ -87,23 +101,45 @@ class _ParkingZoneBoundaryEditorDialogState
         return true;
       }
     }
+    if (_zones.length != widget.zones.length ||
+        _spaces.length != widget.spaces.length) {
+      return true;
+    }
+    final originalZones = {for (final zone in widget.zones) zone.id: zone};
+    for (final zone in _zones) {
+      if (originalZones[zone.id]?.toJson().toString() != zone.toJson().toString()) {
+        return true;
+      }
+    }
+    final originalSpaces = {for (final space in widget.spaces) space.id: space};
+    for (final space in _spaces) {
+      if (originalSpaces[space.id]?.toJson().toString() != space.toJson().toString()) {
+        return true;
+      }
+    }
     return false;
   }
 
-  ParkingZone _zoneWithPoints(List<ParkingPoint> points) => ParkingZone(
-        id: widget.zone.id,
-        companyId: widget.zone.companyId,
-        parkingLotId: widget.zone.parkingLotId,
-        code: widget.zone.code,
-        name: widget.zone.name,
-        type: widget.zone.type,
-        status: widget.zone.status,
-        boundary: points.isEmpty ? null : ParkingPolygon(points: points),
-        sortOrder: widget.zone.sortOrder,
-        colorToken: widget.zone.colorToken,
-        createdAt: widget.zone.createdAt,
-        updatedAt: DateTime.now().toUtc(),
-      );
+  ParkingZone get _activeZone =>
+      _zones.firstWhere((zone) => zone.id == widget.zone.id);
+
+  ParkingZone _zoneWithPoints(List<ParkingPoint> points) {
+    final zone = _activeZone;
+    return ParkingZone(
+      id: zone.id,
+      companyId: zone.companyId,
+      parkingLotId: zone.parkingLotId,
+      code: zone.code,
+      name: zone.name,
+      type: zone.type,
+      status: zone.status,
+      boundary: points.isEmpty ? null : ParkingPolygon(points: points),
+      sortOrder: zone.sortOrder,
+      colorToken: zone.colorToken,
+      createdAt: zone.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
 
   String? _validatePoints(List<ParkingPoint> points) {
     if (points.isEmpty) return null;
@@ -112,7 +148,7 @@ class _ParkingZoneBoundaryEditorDialogState
       validateParkingZoneBoundary(
         zone: candidate,
         layout: widget.layout,
-        spaces: widget.spaces,
+        spaces: _spaces,
       );
       return null;
     } catch (error) {
@@ -120,21 +156,50 @@ class _ParkingZoneBoundaryEditorDialogState
     }
   }
 
-  void _pushUndo(List<ParkingPoint> previous) {
-    if (previous.length == _points.length) {
-      var equal = true;
-      for (var i = 0; i < previous.length; i++) {
-        if ((previous[i].x - _points[i].x).abs() > 1e-9 ||
-            (previous[i].y - _points[i].y).abs() > 1e-9) {
-          equal = false;
-          break;
-        }
+  _ParkingZoneBoundarySnapshot _captureSnapshot() =>
+      _ParkingZoneBoundarySnapshot(
+        points: List<ParkingPoint>.of(_points),
+        zones: List<ParkingZone>.of(_zones),
+        spaces: List<ParkingSpace>.of(_spaces),
+      );
+
+  bool _sameSnapshot(
+    _ParkingZoneBoundarySnapshot first,
+    _ParkingZoneBoundarySnapshot second,
+  ) {
+    bool samePoints(List<ParkingPoint> a, List<ParkingPoint> b) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if ((a[i].x - b[i].x).abs() > 1e-9 ||
+            (a[i].y - b[i].y).abs() > 1e-9) return false;
       }
-      if (equal) return;
+      return true;
     }
-    _undo.add(List<ParkingPoint>.of(previous));
+    if (!samePoints(first.points, second.points) ||
+        first.zones.length != second.zones.length ||
+        first.spaces.length != second.spaces.length) return false;
+    final zonesById = {for (final zone in first.zones) zone.id: zone};
+    for (final zone in second.zones) {
+      if (zonesById[zone.id]?.toJson().toString() != zone.toJson().toString()) return false;
+    }
+    final spacesById = {for (final space in first.spaces) space.id: space};
+    for (final space in second.spaces) {
+      if (spacesById[space.id]?.toJson().toString() != space.toJson().toString()) return false;
+    }
+    return true;
+  }
+
+  void _pushUndo(_ParkingZoneBoundarySnapshot previous) {
+    if (_sameSnapshot(previous, _captureSnapshot())) return;
+    _undo.add(previous);
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
+  }
+
+  void _restoreSnapshot(_ParkingZoneBoundarySnapshot snapshot) {
+    _points = List<ParkingPoint>.of(snapshot.points);
+    _zones = List<ParkingZone>.of(snapshot.zones);
+    _spaces = List<ParkingSpace>.of(snapshot.spaces);
   }
 
   void _applyPoints(List<ParkingPoint> next, {String? notice}) {
@@ -143,9 +208,11 @@ class _ParkingZoneBoundaryEditorDialogState
       setState(() => _error = validationError);
       return;
     }
-    final before = List<ParkingPoint>.of(_points);
+    final before = _captureSnapshot();
     setState(() {
       _points = List<ParkingPoint>.of(next);
+      final index = _zones.indexWhere((zone) => zone.id == widget.zone.id);
+      _zones = List<ParkingZone>.of(_zones)..[index] = _zoneWithPoints(next);
       _error = null;
       _notice = notice;
     });
@@ -154,27 +221,31 @@ class _ParkingZoneBoundaryEditorDialogState
 
   void _undoEdit() {
     if (_undo.isEmpty) return;
-    final current = List<ParkingPoint>.of(_points);
+    final current = _captureSnapshot();
     final previous = _undo.removeLast();
     _redo.add(current);
     setState(() {
-      _points = List<ParkingPoint>.of(previous);
+      _restoreSnapshot(previous);
       _selectedVertex = null;
+      _splitMode = false;
+      _splitStart = null;
       _error = null;
-      _notice = 'Dernière modification du contour annulée.';
+      _notice = 'Dernière opération annulée.';
     });
   }
 
   void _redoEdit() {
     if (_redo.isEmpty) return;
-    final current = List<ParkingPoint>.of(_points);
+    final current = _captureSnapshot();
     final next = _redo.removeLast();
     _undo.add(current);
     setState(() {
-      _points = List<ParkingPoint>.of(next);
+      _restoreSnapshot(next);
       _selectedVertex = null;
+      _splitMode = false;
+      _splitStart = null;
       _error = null;
-      _notice = 'Modification du contour rétablie.';
+      _notice = 'Opération rétablie.';
     });
   }
 
@@ -381,6 +452,10 @@ class _ParkingZoneBoundaryEditorDialogState
 
   void _onTapUp(TapUpDetails details) {
     if (_panMode || _spacePanHeld) return;
+    if (_splitMode) {
+      _addSplitPoint(details.localPosition);
+      return;
+    }
     if (_drawing) {
       _addDraftPoint(details.localPosition);
       return;
@@ -420,6 +495,7 @@ class _ParkingZoneBoundaryEditorDialogState
     final world = _toWorld(details.localPosition, size);
     final vertex = _hitVertex(details.localPosition, size);
     setState(() {
+      _dragSnapshot = _captureSnapshot();
       _dragSource = List<ParkingPoint>.of(_points);
       _dragStart = world;
       _dragVertex = vertex;
@@ -496,16 +572,10 @@ class _ParkingZoneBoundaryEditorDialogState
       setState(() => _dragPan = false);
       return;
     }
-    final source = _dragSource;
-    if (source != null && _points.length == source.length &&
-        List<int>.generate(_points.length, (i) => i).any(
-          (i) =>
-              (source[i].x - _points[i].x).abs() > 1e-9 ||
-              (source[i].y - _points[i].y).abs() > 1e-9,
-        )) {
-      _pushUndo(source);
-    }
+    final before = _dragSnapshot;
+    if (before != null) _pushUndo(before);
     setState(() {
+      _dragSnapshot = null;
       _dragSource = null;
       _dragStart = null;
       _dragVertex = null;
@@ -518,9 +588,10 @@ class _ParkingZoneBoundaryEditorDialogState
       setState(() => _dragPan = false);
       return;
     }
-    final source = _dragSource;
+    final before = _dragSnapshot;
     setState(() {
-      if (source != null) _points = List<ParkingPoint>.of(source);
+      if (before != null) _restoreSnapshot(before);
+      _dragSnapshot = null;
       _dragSource = null;
       _dragStart = null;
       _dragVertex = null;
@@ -600,7 +671,13 @@ class _ParkingZoneBoundaryEditorDialogState
         if (_drawing) _finishDrawing();
         return KeyEventResult.handled;
       case LogicalKeyboardKey.escape:
-        if (_drawing) {
+        if (_splitMode) {
+          setState(() {
+            _splitMode = false;
+            _splitStart = null;
+            _notice = 'Découpage annulé.';
+          });
+        } else if (_drawing) {
           _cancelDrawing();
         } else {
           Navigator.of(context).pop();
@@ -679,7 +756,10 @@ class _ParkingZoneBoundaryEditorDialogState
       setState(() => _error = 'Dessine un contour avant de continuer.');
       return;
     }
-    Navigator.of(context).pop(_zoneWithPoints(_points));
+    Navigator.of(context).pop(ParkingZoneBoundaryEditorResult(
+      zones: List<ParkingZone>.unmodifiable(_zones),
+      spaces: List<ParkingSpace>.unmodifiable(_spaces),
+    ));
   }
 
   @override
@@ -823,6 +903,7 @@ class _ParkingZoneBoundaryEditorDialogState
                             backgroundPixelHeight: widget.backgroundPixelHeight,
                             points: _points,
                             draft: _draft,
+                            splitStart: _splitStart,
                             selectedVertex: _selectedVertex,
                             drawing: _drawing,
                             showGrid: _showGrid,
@@ -890,6 +971,7 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
   final int? backgroundPixelHeight;
   final List<ParkingPoint> points;
   final List<ParkingPoint> draft;
+  final ParkingPoint? splitStart;
   final int? selectedVertex;
   final bool drawing;
   final bool showGrid;
@@ -911,6 +993,7 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
     required this.backgroundPixelHeight,
     required this.points,
     required this.draft,
+    required this.splitStart,
     required this.selectedVertex,
     required this.drawing,
     required this.showGrid,
@@ -1146,6 +1229,24 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
       }
     }
 
+    final splitPoint = splitStart;
+    if (splitPoint != null) {
+      final position = _screen(splitPoint, size, scale);
+      canvas.drawCircle(
+        position,
+        6,
+        ui.Paint()..color = const Color(0xFFFFC857),
+      );
+      canvas.drawCircle(
+        position,
+        6,
+        ui.Paint()
+          ..color = primaryColor
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+
     if (draft.isNotEmpty) {
       final path = _path(
         [...draft, if (draft.length >= 3) draft.first],
@@ -1178,6 +1279,7 @@ class _ParkingZoneBoundaryPainter extends CustomPainter {
       oldDelegate.activeZone != activeZone ||
       oldDelegate.points != points ||
       oldDelegate.draft != draft ||
+      oldDelegate.splitStart != splitStart ||
       oldDelegate.selectedVertex != selectedVertex ||
       oldDelegate.drawing != drawing ||
       oldDelegate.showGrid != showGrid ||
