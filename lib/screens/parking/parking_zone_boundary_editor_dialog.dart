@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 
-import '../../domain/parking/parking_geometry.dart';
 import '../../domain/parking/parking_models.dart';
 import '../../domain/parking/parking_space_arrangement.dart';
 import '../../domain/parking/parking_zone_constraints.dart';
