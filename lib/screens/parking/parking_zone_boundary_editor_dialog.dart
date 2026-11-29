@@ -1577,6 +1577,18 @@ class _ParkingZoneBoundaryEditorDialogState
   }
 }
 
+class _ParkingZoneBoundarySnapshot {
+  final List<ParkingPoint> points;
+  final List<ParkingZone> zones;
+  final List<ParkingSpace> spaces;
+
+  const _ParkingZoneBoundarySnapshot({
+    required this.points,
+    required this.zones,
+    required this.spaces,
+  });
+}
+
 class _ParkingZoneBoundaryPainter extends CustomPainter {
   final ParkingLayout layout;
   final List<ParkingZone> zones;
