@@ -464,7 +464,7 @@ class _ParkingCanvasEditorDialogState extends State<ParkingCanvasEditorDialog> {
         if (hit == null) {
           _editor.clearSelection();
         } else {
-          _editor.selectObjects([hit]);
+          _editor.selectObjects([hit], additive: HardwareKeyboard.instance.isShiftPressed);
           _editor.beginTransaction();
           _draggingSelection = true;
           _selectionDragStartWorld = _toWorld(screen, camera);
