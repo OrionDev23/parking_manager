@@ -168,6 +168,37 @@ void main() {
       expect(moved.id, polygon.id);
     });
 
+    test('rejects a distribution span that cannot fit all selected spaces', () {
+      expect(
+        () => distributeParkingSpaces(
+          [
+            _rect('p1', 2, 1, width: 4),
+            _rect('p2', 3, 1, width: 4),
+            _rect('p3', 4, 1, width: 4),
+          ],
+          ParkingSpaceDistributionAxis.horizontal,
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('rejects duplicate identifiers returned by the clone factory', () {
+      expect(
+        () => buildParkingSpaceLinearArray(
+          sourceSpaces: [_rect('p1', 2, 2)],
+          copies: 2,
+          deltaX: 3,
+          deltaY: 0,
+          cloneFactory: (space, index) => _rect(
+            'same-copy-id',
+            space.rectangle!.centerX,
+            space.rectangle!.centerY,
+          ),
+        ),
+        throwsStateError,
+      );
+    });
+
     test('rejects invalid distribution and excessive array requests', () {
       expect(
         () => distributeParkingSpaces(

@@ -1303,7 +1303,7 @@ class _ParkingSpaceDesignerDialogState
                     placeholder: '3',
                   ),
                   const SizedBox(height: 10),
-                  const Text('Espacement entre chaque rangée (mètres)'),
+                  const Text('Pas de translation entre deux copies du groupe (mètres)'),
                   const SizedBox(height: 5),
                   TextBox(
                     controller: spacingController,
@@ -1318,6 +1318,7 @@ class _ParkingSpaceDesignerDialogState
                   ),
                   const SizedBox(height: 8),
                   Text(
+                    'Le pas correspond au déplacement du groupe entre deux répétitions. ' 
                     'Les copies seront créées actives, avec de nouveaux codes. '
                     'Les affectations des véhicules ne sont jamais copiées.',
                     style: TextStyle(

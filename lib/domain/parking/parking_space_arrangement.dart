@@ -14,6 +14,26 @@ enum ParkingSpaceAlignment {
 
 enum ParkingSpaceDistributionAxis { horizontal, vertical }
 
+double _minimum(Iterable<double> values) {
+  final iterator = values.iterator;
+  if (!iterator.moveNext()) throw ArgumentError('At least one value is required.');
+  var result = iterator.current;
+  while (iterator.moveNext()) {
+    if (iterator.current < result) result = iterator.current;
+  }
+  return result;
+}
+
+double _maximum(Iterable<double> values) {
+  final iterator = values.iterator;
+  if (!iterator.moveNext()) throw ArgumentError('At least one value is required.');
+  var result = iterator.current;
+  while (iterator.moveNext()) {
+    if (iterator.current > result) result = iterator.current;
+  }
+  return result;
+}
+
 class ParkingSpaceBounds {
   final double minX;
   final double minY;
@@ -34,6 +54,7 @@ class ParkingSpaceBounds {
 }
 
 List<ParkingPoint> parkingSpaceFootprint(ParkingSpace space) {
+  space.validate();
   if (space.shape == ParkingSpaceShape.polygon) {
     return List<ParkingPoint>.unmodifiable(space.polygon!.points);
   }
@@ -88,11 +109,13 @@ ParkingSpace translateParkingSpace(
   double deltaY, {
   DateTime? updatedAt,
 }) {
+  space.validate();
   if (!deltaX.isFinite || !deltaY.isFinite) {
     throw ArgumentError('Parking-space translation must be finite.');
   }
+  late final ParkingSpace translated;
   if (space.shape == ParkingSpaceShape.rectangle) {
-    return ParkingSpace(
+    translated = ParkingSpace(
       id: space.id,
       companyId: space.companyId,
       parkingZoneId: space.parkingZoneId,
@@ -110,30 +133,33 @@ ParkingSpace translateParkingSpace(
       createdAt: space.createdAt,
       updatedAt: (updatedAt ?? DateTime.now()).toUtc(),
     );
+  } else {
+    translated = ParkingSpace(
+      id: space.id,
+      companyId: space.companyId,
+      parkingZoneId: space.parkingZoneId,
+      code: space.code,
+      type: space.type,
+      status: space.status,
+      shape: space.shape,
+      polygon: ParkingPolygon(
+        points: [
+          for (final point in space.polygon!.points)
+            ParkingPoint(x: point.x + deltaX, y: point.y + deltaY),
+        ],
+      ),
+      rowCode: space.rowCode,
+      sortOrder: space.sortOrder,
+      maxLengthMm: space.maxLengthMm,
+      maxWidthMm: space.maxWidthMm,
+      maxHeightMm: space.maxHeightMm,
+      maxWeightKg: space.maxWeightKg,
+      createdAt: space.createdAt,
+      updatedAt: (updatedAt ?? DateTime.now()).toUtc(),
+    );
   }
-  return ParkingSpace(
-    id: space.id,
-    companyId: space.companyId,
-    parkingZoneId: space.parkingZoneId,
-    code: space.code,
-    type: space.type,
-    status: space.status,
-    shape: space.shape,
-    polygon: ParkingPolygon(
-      points: [
-        for (final point in space.polygon!.points)
-          ParkingPoint(x: point.x + deltaX, y: point.y + deltaY),
-      ],
-    ),
-    rowCode: space.rowCode,
-    sortOrder: space.sortOrder,
-    maxLengthMm: space.maxLengthMm,
-    maxWidthMm: space.maxWidthMm,
-    maxHeightMm: space.maxHeightMm,
-    maxWeightKg: space.maxWeightKg,
-    createdAt: space.createdAt,
-    updatedAt: (updatedAt ?? DateTime.now()).toUtc(),
-  );
+  translated.validate();
+  return translated;
 }
 
 /// Aligns all selected spaces to a common edge or centre line.
@@ -153,23 +179,21 @@ List<ParkingSpace> alignParkingSpaces(
   };
   final target = switch (alignment) {
     ParkingSpaceAlignment.left =>
-      bounds.values.map((item) => item.minX).reduce(math.min),
+      _minimum(bounds.values.map((item) => item.minX)),
     ParkingSpaceAlignment.right =>
-      bounds.values.map((item) => item.maxX).reduce(math.max),
+      _maximum(bounds.values.map((item) => item.maxX)),
     ParkingSpaceAlignment.bottom =>
-      bounds.values.map((item) => item.minY).reduce(math.min),
+      _minimum(bounds.values.map((item) => item.minY)),
     ParkingSpaceAlignment.top =>
-      bounds.values.map((item) => item.maxY).reduce(math.max),
+      _maximum(bounds.values.map((item) => item.maxY)),
     ParkingSpaceAlignment.centerX =>
-      bounds.values.map((item) => item.centerX).reduce(math.min) +
-          (bounds.values.map((item) => item.centerX).reduce(math.max) -
-                  bounds.values.map((item) => item.centerX).reduce(math.min)) /
-              2,
+      (_minimum(bounds.values.map((item) => item.centerX)) +
+            _maximum(bounds.values.map((item) => item.centerX))) /
+        2,
     ParkingSpaceAlignment.centerY =>
-      bounds.values.map((item) => item.centerY).reduce(math.min) +
-          (bounds.values.map((item) => item.centerY).reduce(math.max) -
-                  bounds.values.map((item) => item.centerY).reduce(math.min)) /
-              2,
+      (_minimum(bounds.values.map((item) => item.centerY)) +
+            _maximum(bounds.values.map((item) => item.centerY))) /
+        2,
   };
 
   return [
