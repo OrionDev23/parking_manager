@@ -84,24 +84,6 @@ class ParkingCanvasSnapper {
       );
     }
 
-    // Nearest point on each segment, clamped to the finite segment.
-    for (final segment in segments) {
-      final dx = segment.end.x - segment.start.x;
-      final dy = segment.end.y - segment.start.y;
-      final lengthSquared = dx * dx + dy * dy;
-      if (lengthSquared <= 1e-12) continue;
-      final projection = (((point.x - segment.start.x) * dx +
-              (point.y - segment.start.y) * dy) /
-          lengthSquared).clamp(0.0, 1.0).toDouble();
-      consider(
-        ParkingPoint(
-          x: segment.start.x + projection * dx,
-          y: segment.start.y + projection * dy,
-        ),
-        ParkingCanvasSnapKind.nearest,
-      );
-    }
-
     // True intersections only: endpoints are already handled by endpoint snap.
     for (var firstIndex = 0; firstIndex < segments.length; firstIndex++) {
       final first = segments[firstIndex];
@@ -132,6 +114,25 @@ class ParkingCanvasSnapper {
         );
       }
     }
+
+    // Nearest point on each segment, clamped to the finite segment.
+    for (final segment in segments) {
+      final dx = segment.end.x - segment.start.x;
+      final dy = segment.end.y - segment.start.y;
+      final lengthSquared = dx * dx + dy * dy;
+      if (lengthSquared <= 1e-12) continue;
+      final projection = (((point.x - segment.start.x) * dx +
+              (point.y - segment.start.y) * dy) /
+          lengthSquared).clamp(0.0, 1.0).toDouble();
+      consider(
+        ParkingPoint(
+          x: segment.start.x + projection * dx,
+          y: segment.start.y + projection * dy,
+        ),
+        ParkingCanvasSnapKind.nearest,
+      );
+    }
+
     return best;
   }
 }

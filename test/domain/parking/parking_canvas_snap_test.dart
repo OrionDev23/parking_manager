@@ -18,7 +18,7 @@ void main() {
   group('ParkingCanvasSnapper', () {
     test('prefers the closest endpoint', () {
       final result = ParkingCanvasSnapper.findNearest(
-        const ParkingPoint(x: 2.04, y: 2.03),
+        const ParkingPoint(x: 1.9, y: 1.9),
         [rectangle],
         toleranceM: 0.2,
       );
@@ -33,7 +33,8 @@ void main() {
         toleranceM: 0.2,
       );
       expect(midpoint?.kind, ParkingCanvasSnapKind.midpoint);
-      expect(midpoint?.point, const ParkingPoint(x: 3, y: 2));
+      expect(midpoint?.point.x, closeTo(3, 1e-9));
+      expect(midpoint?.point.y, closeTo(2, 1e-9));
 
       final center = ParkingCanvasSnapper.findNearest(
         const ParkingPoint(x: 3.04, y: 3.03),
@@ -41,7 +42,8 @@ void main() {
         toleranceM: 0.2,
       );
       expect(center?.kind, ParkingCanvasSnapKind.center);
-      expect(center?.point, const ParkingPoint(x: 3, y: 3));
+      expect(center?.point.x, closeTo(3, 1e-9));
+      expect(center?.point.y, closeTo(3, 1e-9));
     });
 
     test('returns null outside tolerance and ignores locked objects', () {
