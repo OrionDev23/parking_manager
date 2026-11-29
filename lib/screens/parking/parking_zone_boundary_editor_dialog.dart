@@ -776,7 +776,7 @@ class _ParkingZoneBoundaryEditorDialogState
   String _nextZoneCode(ParkingZone base) {
     for (var number = 2; number < 10000; number++) {
       final suffix = '-$number';
-      final prefixLength = math.min(base.code.length, 40 - suffix.length);
+      final prefixLength = math.min(base.code.length, 40 - suffix.length).toInt();
       final candidate = '${base.code.substring(0, prefixLength)}$suffix';
       if (!_zones.any((zone) =>
           zone.parkingLotId == base.parkingLotId &&
