@@ -274,7 +274,7 @@ void main() {
           deltaY: 0,
           idFactory: (sourceId, copyIndex) => '$sourceId-array-$copyIndex',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(editor.document.layers.first.objects, hasLength(1));
       expect(editor.document.layers.first.objects.single.points.first.x, 2);
